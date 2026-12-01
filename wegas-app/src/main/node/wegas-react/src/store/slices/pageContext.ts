@@ -57,7 +57,7 @@ const initialState: PageContextState = {
 };
 
 /**
- * Fix 2 PMG slowdown: true when `map` already holds `value` under `exposeAs` (deep equality).
+ * PMG slowdown fix: true when `map` already holds `value` under `exposeAs` (deep equality).
  *
  * Writing an identical value anyway gives the page context a new reference, and
  * every script of the page depends on it: all of them are re-evaluated for
@@ -89,7 +89,7 @@ const pageContextSlice = createSlice({
       action: PayloadAction<{ exposeAs: string; value: unknown }>,
     ) {
       const { exposeAs, value } = action.payload;
-      // fix 2: an identical write keeps the current references
+      // an identical write keeps the current references
       if (holdsSameValue(original(state)?.values.context, exposeAs, value)) {
         return;
       }
@@ -100,7 +100,7 @@ const pageContextSlice = createSlice({
       action: PayloadAction<{ exposeAs: string; value: unknown }>,
     ) {
       const { exposeAs, value } = action.payload;
-      // fix 2: an identical write keeps the current references
+      // an identical write keeps the current references
       if (holdsSameValue(original(state)?.values.state, exposeAs, value)) {
         return;
       }

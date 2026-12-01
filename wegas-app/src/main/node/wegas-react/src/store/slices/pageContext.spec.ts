@@ -62,10 +62,10 @@ describe('pageContext slice', () => {
   });
 
   /* ---------------------------------------------------------------- *
-   * Fix 2: identical writes are no-ops
+   * Identical writes are no-ops
    * ---------------------------------------------------------------- */
 
-  it('ignores a write with identical content (fix 2)', () => {
+  it('ignores a write with identical content', () => {
     let s = reducer(
       undefined,
       setContextValue({ exposeAs: 'ui', value: { open: false, items: [1] } }),
@@ -87,7 +87,7 @@ describe('pageContext slice', () => {
     expect(after).toBe(s);
   });
 
-  it('still writes when the content differs (fix 2)', () => {
+  it('still writes when the content differs', () => {
     const s = reducer(
       undefined,
       setContextValue({ exposeAs: 'ui', value: { open: false } }),
@@ -102,7 +102,7 @@ describe('pageContext slice', () => {
     expect(live(after).context.ui).toEqual({ state: { open: true } });
   });
 
-  it('creates a missing entry even for an undefined value (fix 2)', () => {
+  it('creates a missing entry even for an undefined value', () => {
     const s = reducer(
       undefined,
       setContextValue({ exposeAs: 'u', value: undefined }),
@@ -112,7 +112,7 @@ describe('pageContext slice', () => {
     expect(Object.keys(live(s).context)).toEqual(['u']);
   });
 
-  it('keeps the published reference across a reload rewriting identical values (fix 2)', () => {
+  it('keeps the published reference across a reload rewriting identical values', () => {
     let s = reducer(undefined, setContextValue({ exposeAs: 'foo', value: { a: 1 } }));
     const before = published(s);
 
