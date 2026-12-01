@@ -81,7 +81,7 @@ const successOverlayStyle = css({
   alignItems: 'center',
   justifyContent: 'center',
   borderRadius: themeVar.dimensions.BorderRadius,
-  backgroundColor: 'rgba(240, 240, 240, 0.85)',
+  backgroundColor: `color-mix(in srgb, ${themeVar.colors.BackgroundColor} 85%, transparent)`,
   color: trainerTheme.values.colors['Primary color'],
   fontSize: '96px',
 });
