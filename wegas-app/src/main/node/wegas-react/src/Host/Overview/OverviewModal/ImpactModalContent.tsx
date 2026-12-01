@@ -88,7 +88,9 @@ const successOverlayStyle = css({
 
 type ImpactResult =
   | { status: 'success' }
-  | { status: 'error'; messages: string[] };
+  | { status: 'error'; messages: string[] }
+  // Applied to some teams/scripts only: applying again would duplicate it
+  | { status: 'partial'; messages: string[] };
 
 interface ImpactScript {
   script: string;
@@ -97,18 +99,23 @@ interface ImpactScript {
 
 /**
  * Runs the scripts one after the other for a single team.
- * Returns the error messages raised by the server, or undefined if all went well
+ * Returns the error messages raised by the server and the number of scripts
+ * that were successfully applied
  */
 async function runTeamImpact(
   scripts: ImpactScript[],
   player: Readonly<IPlayer> | undefined,
   team: STeam | undefined,
-): Promise<string[] | undefined> {
+): Promise<{ errors: string[]; applied: number }> {
   // Without a player, the server would run the script on the current (trainer) player
   if (player == null) {
-    return [`No player in team "${team?.getName() ?? ''}"`];
+    return {
+      errors: [`No player in team "${team?.getName() ?? ''}"`],
+      applied: 0,
+    };
   }
   const errors: string[] = [];
+  let applied = 0;
   for (const { script, payload } of scripts) {
     try {
       const response = await asyncRunLoadedScript(
@@ -125,13 +132,72 @@ async function runTeamImpact(
           unread: true,
         };
         errors.push(parseEvent(exceptionEvent).message);
+      } else {
+        applied++;
       }
     } catch (e) {
       wwarn(e);
       errors.push(e instanceof Error ? e.message : String(e));
     }
   }
-  return errors.length > 0 ? errors : undefined;
+  return { errors, applied };
+}
+
+/**
+ * Builds a feedback stating explicitly which teams received the impact and which did not
+ */
+function buildFeedback(
+  targets: [Readonly<IPlayer> | undefined, STeam | undefined][],
+  results: { errors: string[]; applied: number }[],
+  nbScripts: number,
+  multipleTeams: boolean,
+): string[] {
+  const teamName = (t: STeam | undefined) => `"${t?.getName() ?? ''}"`;
+  const errorsOf = (errors: string[]) => {
+    const msgs = errors.filter(m => m.trim().length > 0);
+    return msgs.length > 0 ? msgs.join(' / ') : 'unknown error';
+  };
+
+  if (!multipleTeams) {
+    const { errors, applied } = results[0];
+    const messages = [`Impact failed: ${errorsOf(errors)}`];
+    if (applied > 0) {
+      messages.push(
+        `${applied} / ${nbScripts} impacts were applied anyway, check the team before applying again`,
+      );
+    }
+    return messages;
+  }
+
+  const fullyApplied: string[] = [];
+  const partiallyApplied: string[] = [];
+  const notApplied: string[] = [];
+  targets.forEach(([, t], i) => {
+    const { errors, applied } = results[i];
+    if (errors.length === 0) {
+      fullyApplied.push(teamName(t));
+    } else if (applied > 0) {
+      partiallyApplied.push(
+        `${teamName(t)} (${applied} / ${nbScripts} applied): ${errorsOf(
+          errors,
+        )}`,
+      );
+    } else {
+      notApplied.push(`${teamName(t)}: ${errorsOf(errors)}`);
+    }
+  });
+
+  const messages: string[] = [];
+  if (fullyApplied.length > 0) {
+    messages.push(`Impact applied to: ${fullyApplied.join(', ')}`);
+  }
+  if (partiallyApplied.length > 0) {
+    messages.push('Impact partially applied to:', ...partiallyApplied);
+  }
+  if (notApplied.length > 0) {
+    messages.push('Impact NOT applied to:', ...notApplied);
+  }
+  return messages;
 }
 
 /**
@@ -158,6 +224,10 @@ function useImpactRunner(
     if (result == null) {
       return;
     }
+    // A partial result stays displayed (and blocks Apply) until the modal is closed
+    if (result.status === 'partial') {
+      return;
+    }
     // Close the modal after a success, hide the errors otherwise
     const timeout =
       result.status === 'success'
@@ -182,41 +252,63 @@ function useImpactRunner(
 
       const targets: [Readonly<IPlayer> | undefined, STeam | undefined][] =
         Array.isArray(team) && Array.isArray(player)
-          ? team.map((t, i) => [player[i], t])
+          ? // When targeting all teams, skip the empty ones
+            team
+              .map((t, i): [Readonly<IPlayer> | undefined, STeam] => [
+                player[i],
+                t,
+              ])
+              .filter(([p]) => p != null)
           : !Array.isArray(team) && !Array.isArray(player)
           ? [[player, team]]
           : [];
 
+      if (targets.length === 0) {
+        setResult({
+          status: 'error',
+          messages: ['No team with players, impact not applied'],
+        });
+        return;
+      }
+
       setResult(undefined);
       setRunning(true);
       Promise.all(targets.map(([p, t]) => runTeamImpact(scripts, p, t))).then(
-        teamErrors => {
+        teamResults => {
           setRunning(false);
           refreshOverview();
-          const errored = teamErrors.filter(e => e != null) as string[][];
-          if (errored.length === 0) {
+          if (teamResults.every(r => r.errors.length === 0)) {
             setResult({ status: 'success' });
-          } else {
-            const messages = Array.from(
-              new Set(errored.flat().filter(m => m.trim().length > 0)),
-            );
-            if (messages.length === 0) {
-              messages.push('Impact failed');
-            }
-            if (Array.isArray(team)) {
-              messages.unshift(
-                `a problem occurred in ${errored.length} / ${team.length} teams`,
-              );
-            }
-            setResult({ status: 'error', messages });
+            return;
           }
+          const messages = buildFeedback(
+            targets,
+            teamResults,
+            scripts.length,
+            Array.isArray(team),
+          );
+          // If something was applied, applying again would apply it twice
+          const somethingApplied = teamResults.some(r => r.applied > 0);
+          setResult({
+            status: somethingApplied ? 'partial' : 'error',
+            messages,
+          });
         },
       );
     },
     [team, player, refreshOverview],
   );
 
-  return { player, running, result, apply };
+  const applyDisabled =
+    player == null || running || result?.status === 'partial';
+  const applyTooltip =
+    player == null
+      ? 'No player in this team'
+      : result?.status === 'partial'
+      ? 'Impact partially applied, close the window before applying again'
+      : 'Apply impact';
+
+  return { running, result, apply, applyDisabled, applyTooltip };
 }
 
 interface ImpactModalComputedContentProps {
@@ -235,7 +327,7 @@ export function ImpactModalComputedContent({
   const [payloads, setPayloads] = React.useState<UnknownValuesObject[]>([]);
   const forms = React.useRef<(JSONForm | null)[]>([]);
 
-  const { player, running, result, apply } = useImpactRunner(
+  const { result, apply, applyDisabled, applyTooltip } = useImpactRunner(
     team,
     onExit,
     refreshOverview,
@@ -272,13 +364,13 @@ export function ImpactModalComputedContent({
           );
         })}
       </div>
-      {result?.status === 'error' && (
+      {(result?.status === 'error' || result?.status === 'partial') && (
         <DisplayFeedbacks messages={result.messages} />
       )}
       <div className={cx(flex, flexRow, flexDistribute, modalButtonsContainer)}>
         <Button
-          disabled={player == null || running}
-          tooltip={player == null ? 'No player in this team' : 'Apply impact'}
+          disabled={applyDisabled}
+          tooltip={applyTooltip}
           label="Apply impact"
           onClick={() =>
             apply(
@@ -314,7 +406,7 @@ export function ImpactModalAdvancedContent({
   const [script, setScript] = React.useState('');
   const form = React.useRef<JSONForm>(null);
 
-  const { player, running, result, apply } = useImpactRunner(
+  const { result, apply, applyDisabled, applyTooltip } = useImpactRunner(
     team,
     onExit,
     refreshOverview,
@@ -331,13 +423,13 @@ export function ImpactModalAdvancedContent({
           setScript(script);
         }}
       />
-      {result?.status === 'error' && (
+      {(result?.status === 'error' || result?.status === 'partial') && (
         <DisplayFeedbacks messages={result.messages} />
       )}
       <div className={cx(flex, flexRow, flexDistribute, modalButtonsContainer)}>
         <Button
-          disabled={player == null || running}
-          tooltip={player == null ? 'No player in this team' : 'Apply impact'}
+          disabled={applyDisabled}
+          tooltip={applyTooltip}
           label="Apply impact"
           onClick={() => apply([form.current], [{ script }])}
         />
@@ -428,9 +520,9 @@ function SuccessOverlay(): JSX.Element {
 function DisplayFeedbacks({ messages }: { messages: string[] }): JSX.Element {
   return (
     <div className={errorMessageContainerStyle}>
-      {messages.map((msg: string) => {
+      {messages.map((msg: string, index: number) => {
         return (
-          <div key={msg} className={cx(textCenter, autoMargin)}>
+          <div key={index} className={cx(textCenter, autoMargin)}>
             {msg}
           </div>
         );
