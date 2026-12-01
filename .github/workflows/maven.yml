@@ -23,6 +23,9 @@ jobs:
   frontend-tests:
     name: Frontend unit tests (jest)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # to cancel the run on failure
     steps:
     - name: Checkout
       uses: actions/checkout@v6
@@ -53,10 +56,19 @@ jobs:
     - name: Run jest
       working-directory: wegas-app/src/main/node/wegas-react
       run: yarn test --ci --coverage=false
+    # Fail fast: stop the whole run (including the build job) when tests fail.
+    - name: Cancel workflow run
+      if: failure()
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
 
   build:
-    needs: frontend-tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # to cancel the run on failure
     services:
       postgres:
         image: postgres:14
@@ -119,6 +131,35 @@ jobs:
       shell: bash
       run: wegas-runtime/src/test/node/upload_result.sh
 
+    # Fail fast: stop the whole run (including frontend-tests) when the build fails.
+    - name: Cancel workflow run
+      if: failure()
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+    # The Maven build copies the war, payara, etc. into the docker build context.
+    - name: Upload docker build context
+      if: github.event_name != 'pull_request'
+      uses: actions/upload-artifact@v4
+      with:
+        name: docker-context
+        path: wegas-runtime/src/main/docker/wegas
+        retention-days: 1
+
+  docker:
+    needs: [build, frontend-tests]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    # Contains the whole build context (Dockerfile included), no checkout needed.
+    - name: Download docker build context
+      uses: actions/download-artifact@v4
+      with:
+        name: docker-context
+        path: wegas-runtime/src/main/docker/wegas
+
     - name: Set up QEMU
       uses: docker/setup-qemu-action@v4
 
@@ -133,7 +174,6 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Extract Docker metadata
-      if: github.event_name != 'pull_request'
       id: docker-meta
       uses: docker/metadata-action@v6
       with:
@@ -144,7 +184,6 @@ jobs:
           type=semver,pattern={{major}}.{{minor}}
           type=semver,pattern={{major}}
     - name: Build and push docker image
-      if: github.event_name != 'pull_request'
       uses: docker/build-push-action@v7
       with:
         context: wegas-runtime/src/main/docker/wegas
