@@ -231,7 +231,7 @@ function useImpactRunner(
     // Close the modal after a success, hide the errors otherwise
     const timeout =
       result.status === 'success'
-        ? setTimeout(() => onExitRef.current(), 2000)
+        ? setTimeout(() => onExitRef.current(), 3000)
         : setTimeout(() => setResult(undefined), 5000);
     return () => clearTimeout(timeout);
   }, [result]);
