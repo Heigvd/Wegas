@@ -307,7 +307,7 @@ export const useInstantiableGameModels = (userId: number | undefined) => {
           userId,
           'ALL',
           ['Instantiate'],
-          ['SCENARIO', 'MODEL'],
+          ['SCENARIO'],
           ['LIVE'],
         );
 
@@ -362,14 +362,12 @@ export const useDuplicatableGameModels = (userId: number | undefined) => {
   return useAppSelector(
     state => {
       if (userId != null) {
-        const gameModels = getGameModels(
-          state,
-          userId,
-          'ALL',
-          ['Duplicate'],
-          ['SCENARIO', 'MODEL'],
-          ['LIVE'],
-        );
+        // Creating a scenario from a SCENARIO requires Duplicate,
+        // but from a MODEL it requires Instantiate (see GameModelFacade.createScenario)
+        const gameModels = uniq([
+          ...getGameModels(state, userId, 'ALL', ['Duplicate'], ['SCENARIO'], ['LIVE']),
+          ...getGameModels(state, userId, 'ALL', ['Instantiate'], ['MODEL'], ['LIVE']),
+        ]);
 
         return {
           gamemodels: gameModels,

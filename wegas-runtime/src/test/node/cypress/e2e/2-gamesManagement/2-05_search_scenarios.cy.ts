@@ -16,9 +16,13 @@ describe('ch.wegas.client.tests.e2e.SearchScenarios', () => {
 
   it('TrainerPaginatedResults', () => {
     const gameName = "The_Game!";
+    // Games can only be created from scenarios, not directly from models
+    const scenarioName = "trainerSearch-source";
+    scenaristPage.open();
+    scenaristPage.createEmptyModel();
+    scenaristPage.createScenario(scenarioName, "_EmptyReactModel\n");
     trainerPage.open();
-    trainerPage.createEmptyModel();
-    trainerPage.createGame(gameName, "_EmptyReactModel\n");
+    trainerPage.createGame(gameName, scenarioName + "\n");
     trainerPage.setSearchTerm(gameName);
     const url = Cypress.env("WEGAS_URL");
     cy.intercept('POST', url+'/rest/Lobby/GameModel/Game/status/LIVE/Paginated').as("searchCall");
