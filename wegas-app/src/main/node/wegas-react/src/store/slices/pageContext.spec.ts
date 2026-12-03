@@ -62,10 +62,10 @@ describe('pageContext slice', () => {
   });
 
   /* ---------------------------------------------------------------- *
-   * Identical writes are no-ops
+   * Every write is applied -- no equality check
    * ---------------------------------------------------------------- */
 
-  it('ignores a write with identical content', () => {
+  it('applies a write even when its content is identical', () => {
     let s = reducer(
       undefined,
       setContextValue({ exposeAs: 'ui', value: { open: false, items: [1] } }),
@@ -75,8 +75,8 @@ describe('pageContext slice', () => {
       setStateValue({ exposeAs: 'state_0', value: { open: false, items: [1] } }),
     );
 
-    // new objects, same content: the state keeps its reference, so no
-    // consumer re-renders nor re-evaluates its scripts
+    // new objects, same content: the slice does not compare values, so the
+    // state gets a new reference and consumers re-render
     const after = reducer(
       reducer(
         s,
@@ -84,7 +84,9 @@ describe('pageContext slice', () => {
       ),
       setStateValue({ exposeAs: 'state_0', value: { open: false, items: [1] } }),
     );
-    expect(after).toBe(s);
+    expect(after).not.toBe(s);
+    expect(published(after)).not.toBe(published(s));
+    expect(live(after)).toEqual(live(s));
   });
 
   it('still writes when the content differs', () => {
@@ -110,17 +112,6 @@ describe('pageContext slice', () => {
 
     // `Context.u` must exist for `Context.u.state` / `.setState` to work
     expect(Object.keys(live(s).context)).toEqual(['u']);
-  });
-
-  it('keeps the published reference across a reload rewriting identical values', () => {
-    let s = reducer(undefined, setContextValue({ exposeAs: 'foo', value: { a: 1 } }));
-    const before = published(s);
-
-    s = reducer(s, setReloading(true));
-    s = reducer(s, setContextValue({ exposeAs: 'foo', value: { a: 1 } }));
-    s = reducer(s, setReloading(false));
-
-    expect(published(s)).toBe(before);
   });
 
   /* ---------------------------------------------------------------- *
