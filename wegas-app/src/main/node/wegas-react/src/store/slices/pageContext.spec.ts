@@ -62,6 +62,59 @@ describe('pageContext slice', () => {
   });
 
   /* ---------------------------------------------------------------- *
+   * Every write is applied -- no equality check
+   * ---------------------------------------------------------------- */
+
+  it('applies a write even when its content is identical', () => {
+    let s = reducer(
+      undefined,
+      setContextValue({ exposeAs: 'ui', value: { open: false, items: [1] } }),
+    );
+    s = reducer(
+      s,
+      setStateValue({ exposeAs: 'state_0', value: { open: false, items: [1] } }),
+    );
+
+    // new objects, same content: the slice does not compare values, so the
+    // state gets a new reference and consumers re-render
+    const after = reducer(
+      reducer(
+        s,
+        setContextValue({ exposeAs: 'ui', value: { open: false, items: [1] } }),
+      ),
+      setStateValue({ exposeAs: 'state_0', value: { open: false, items: [1] } }),
+    );
+    expect(after).not.toBe(s);
+    expect(published(after)).not.toBe(published(s));
+    expect(live(after)).toEqual(live(s));
+  });
+
+  it('still writes when the content differs', () => {
+    const s = reducer(
+      undefined,
+      setContextValue({ exposeAs: 'ui', value: { open: false } }),
+    );
+    const after = reducer(
+      s,
+      setContextValue({ exposeAs: 'ui', value: { open: true } }),
+    );
+
+    expect(after).not.toBe(s);
+    expect(published(after)).not.toBe(published(s));
+    expect(live(after).context.ui).toEqual({ state: { open: true } });
+  });
+
+  it('creates a missing entry even for an undefined value', () => {
+    const s = reducer(
+      undefined,
+      setContextValue({ exposeAs: 'u', value: undefined }),
+    );
+
+    // `Context.u` must exist for `Context.u.state` / `.setState` to work
+    expect(Object.keys(live(s).context)).toEqual(['u']);
+  });
+
+  /* ---------------------------------------------------------------- *
    * The reload window -- the reason this slice is shaped this way
    * ---------------------------------------------------------------- */
 
