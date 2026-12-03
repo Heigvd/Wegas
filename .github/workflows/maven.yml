@@ -25,7 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write # to cancel the run on failure
     steps:
     - name: Checkout
       uses: actions/checkout@v6
@@ -56,19 +55,11 @@ jobs:
     - name: Run jest
       working-directory: wegas-app/src/main/node/wegas-react
       run: yarn test --ci --coverage=false
-    # Fail fast: stop the whole run (including the build job) when tests fail.
-    - name: Cancel workflow run
-      if: failure()
-      continue-on-error: true
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
 
   build:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write # to cancel the run on failure
     services:
       postgres:
         image: postgres:14
@@ -131,14 +122,6 @@ jobs:
       shell: bash
       run: wegas-runtime/src/test/node/upload_result.sh
 
-    # Fail fast: stop the whole run (including frontend-tests) when the build fails.
-    - name: Cancel workflow run
-      if: failure()
-      continue-on-error: true
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
-
     # The Maven build copies the war, payara, etc. into the docker build context.
     - name: Upload docker build context
       if: github.event_name != 'pull_request'
@@ -147,6 +130,36 @@ jobs:
         name: docker-context
         path: wegas-runtime/src/main/docker/wegas
         retention-days: 1
+
+  # Fail fast: when one of the jobs fails, cancel the rest of the run.
+  # This is done from separate jobs that only start once the failing job has
+  # completed; cancelling from within the failing job itself would mark that
+  # job as "cancelled" instead of "failed" in the GitHub UI.
+  cancel-on-frontend-failure:
+    name: Stop run (frontend tests failed)
+    needs: frontend-tests
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+    - name: Cancel workflow run
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  cancel-on-build-failure:
+    name: Stop run (build failed)
+    needs: build
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+    - name: Cancel workflow run
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
 
   docker:
     needs: [build, frontend-tests]
