@@ -44,6 +44,8 @@ jobs:
       with:
         java-version: 17
         distribution: 'temurin'
+        # Always resolve the newest Temurin 17 instead of the runner's preinstalled JDK
+        check-latest: true
         cache: maven
     # wegas-react links to wegas-ts-api/target/wegas-ts-api, which is generated
     # from the wegas-core entities, and ts-jest type-checks against it.
@@ -94,6 +96,8 @@ jobs:
       with:
         java-version: 17
         distribution: 'temurin'
+        # Always resolve the newest Temurin 17 instead of the runner's preinstalled JDK
+        check-latest: true
         cache: maven
     - name: Guess branch name
       id: branch-name
@@ -201,6 +205,8 @@ jobs:
       with:
         context: wegas-runtime/src/main/docker/wegas
         platforms: linux/amd64,linux/arm/v7,linux/arm64/v8,linux/ppc64le,linux/s390x
+        # Always pull the newest eclipse-temurin base image (picks up JVM security patches)
+        pull: true
         push: true
         tags: ${{ steps.docker-meta.outputs.tags }}
         labels: ${{ steps.docker-meta.outputs.labels }}
