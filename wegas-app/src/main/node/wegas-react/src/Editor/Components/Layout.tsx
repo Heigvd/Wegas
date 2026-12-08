@@ -212,27 +212,13 @@ function filterAndFlatten(components: LinearLayoutComponents, allowed: string[])
 }
 
 export default function Layout() {
-  const timer = React.useRef<ReturnType<typeof setTimeout>>();
   const { lang } = React.useContext(languagesCTX);
-  const [loading, setLoading] = React.useState(true);
   const { currentRole } = React.useContext(roleCTX);
+  const pagesReady = useAppSelector(s => s.initStatuses.pages);
 
-  const scenaristPages = useAppSelector(
+  const scenaristPageItems = useAppSelector(
     scenaristPagesSelector,
     shallowEqual,
-  ).map(
-    ({ name, id }) => ({
-      tabId: name,
-      content: (
-        <pageCTX.Provider value={defaultPageCTX}>
-          <PageLoader
-            selectedPageId={id}
-            themeContext="player"
-            exposeSizeAs={MAIN_PAGE_EXPOSE_SIZE_AS}
-          />
-        </pageCTX.Provider>
-      ),
-    }),
   );
 
   const peerReviews = useAppSelector(
@@ -240,58 +226,68 @@ export default function Layout() {
     shallowEqual,
   );
 
-  const peerReviewTabs = peerReviews.map<TabLayoutComponent>(peerReview => ({
-    tabId: `Peer review ${translate(peerReview?.label, lang)}`,
-    content: <PeerReviewPage peerReview={peerReview} />,
-  }));
-
   const allowedPages = useAppSelector(s =>
     selectRoleAvailableTabs(s, currentRole),
   );
 
-  const allLayoutPages =
-    [
+  // Memoized: DndLinearLayout resets its layout whenever initialLayout changes
+  const layoutPages = React.useMemo(() => {
+    const scenaristPages = scenaristPageItems.map<TabLayoutComponent>(
+      ({ name, id }) => ({
+        tabId: name,
+        content: (
+          <pageCTX.Provider value={defaultPageCTX}>
+            <PageLoader
+              selectedPageId={id}
+              themeContext="player"
+              exposeSizeAs={MAIN_PAGE_EXPOSE_SIZE_AS}
+            />
+          </pageCTX.Provider>
+        ),
+      }),
+    );
+
+    const peerReviewTabs = peerReviews.map<TabLayoutComponent>(
+      peerReview => ({
+        tabId: `Peer review ${translate(peerReview?.label, lang)}`,
+        content: <PeerReviewPage peerReview={peerReview} />,
+      }),
+    );
+
+    const allLayoutPages: LinearLayoutComponents = [
       ...availableLayoutTabs,
       {
         tabId: 'Scenarist pages',
-        items: [...scenaristPages]
+        items: scenaristPages,
       },
       {
         tabId: 'Peer reviews',
-        items: [...peerReviewTabs]
+        items: peerReviewTabs,
       },
     ];
 
-  const layoutPages = (allowedPages === true) ?
-    allLayoutPages : filterAndFlatten(allLayoutPages, allowedPages);
+    return allowedPages === true
+      ? allLayoutPages
+      : filterAndFlatten(allLayoutPages, allowedPages);
+  }, [scenaristPageItems, peerReviews, lang, allowedPages]);
 
-  let initTabs = [];
-  if(currentRole === DEFAULT_ROLES.SCENARIO_EDITOR.id){
-    initTabs = [['Variables', 'Pages Layout'], ['Variable Properties'], ['Page Display']];
-  } else if(Array.isArray(allowedPages)){
-    initTabs = allowedPages;
-  } else {
-    initTabs = layoutPages.map(page => page.tabId);
-  }
-
-  const initialLayout = filterAllowedInitTabs(initTabs, allowedPages);
-
-  React.useEffect(() => {
-    if (timer.current != null) {
-      clearTimeout(timer.current);
+  const initialLayout = React.useMemo(() => {
+    let initTabs: (string | string[])[];
+    if (currentRole === DEFAULT_ROLES.SCENARIO_EDITOR.id) {
+      initTabs = [
+        ['Variables', 'Pages Layout'],
+        ['Variable Properties'],
+        ['Page Display'],
+      ];
+    } else if (Array.isArray(allowedPages)) {
+      initTabs = allowedPages;
+    } else {
+      initTabs = layoutPages.map(page => page.tabId);
     }
+    return filterAllowedInitTabs(initTabs, allowedPages);
+  }, [currentRole, allowedPages, layoutPages]);
 
-    timer.current = setTimeout(() => {
-      setLoading(false);
-    }, 2500);
-    return () => {
-      if (timer.current != null) {
-        clearTimeout(timer.current);
-      }
-    };
-  }, [layoutPages]);
-
-  if (loading) {
+  if (!pagesReady) {
     return (
       <div className={fullScreenLoaderStyle}>
         <MaxiLoader />
