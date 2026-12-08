@@ -48,7 +48,7 @@
       var API_ENDPOINT = APP_BASE + "/rest/";
       var API_VIEW = "Editor";
       var APP_CONTEXT = "Editor";
-      var CurrentUser = #{requestController.currentUser.toJsonWithView("Index")};
+      var CurrentUser = #{requestController.currentUser.toJsonWithView("Extended")};
       var CurrentGM = #{editorGameController.currentGameModel.toJsonWithView("Editor")};
       var CurrentGame = #{editorGameController.currentGame.toJsonWithView("Editor")};
       var CurrentPlayerId = #{editorGameController.currentPlayer.id};

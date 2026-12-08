@@ -61,14 +61,6 @@ import {
 import { selectCurrentPlayerId } from '../../store/slices/players';
 import { selectCurrentTeamId } from '../../store/slices/teams';
 
-/*const transparentDropDownButton = css({
-  backgroundColor: 'transparent',
-  color: 'inherit',
-  '&:hover': {
-    backgroundColor: 'transparent',
-  },
-});*/
-
 const reduceButtonStyle = css({
   '&.iconOnly': {
     justifyContent: 'center',
@@ -242,6 +234,9 @@ function sessionSelector(s: RootState) {
   };
 }
 
+const isAdmin =
+  CurrentUser.roles?.some(role => role.name === 'Administrator') ?? false;
+
 export default function Header() {
   const { currentFeatures } = React.useContext(featuresCTX);
   const { currentRole } = React.useContext(roleCTX);
@@ -383,7 +378,7 @@ export default function Header() {
                     }),
                   ),
                 },
-                loggerLevelTogglers,
+                ...(isAdmin ? [loggerLevelTogglers] : []),
                 {
                   label: (
                     <div
@@ -401,7 +396,7 @@ export default function Header() {
                     </div>
                   ),
                 },
-                authorizationTogglers,
+                ...(isAdmin ? [authorizationTogglers] : []),
               ]}
               buttonClassName={cx(
                 defaultMarginLeft,
