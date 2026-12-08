@@ -21,13 +21,43 @@ export function getSavedLanguage() {
   ) as null | EditorLanguagesCode;
 }
 
+function toEditorLanguage(value: unknown): EditorLanguagesCode | undefined {
+  if (typeof value !== 'string') return undefined;
+  const code = value.toUpperCase();
+  return code in editorLanguages ? (code as EditorLanguagesCode) : undefined;
+}
+
+function readLocalStorageJson(key: string): unknown {
+  const raw = window.localStorage.getItem(key);
+  if (raw == null) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Key under which the lobby stores its UI language (JSON-encoded, e.g. "FR").
+ * See wegas-lobby/src/components/App.tsx and wegas-lobby/src/preferences.ts.
+ */
+const LOBBY_LANGUAGE_KEY = 'wegas_common.wegas-ui-language';
+
+/**
+ * Language chosen by the user in the lobby, falling back on the legacy
+ * (angular lobby) `wegas-config` entry, then on English.
+ */
 export function getUserLanguage(): EditorLanguagesCode {
-  const wegasConfig = window.localStorage.getItem(`wegas-config`);
-  if (wegasConfig == null) return 'EN';
-  else
-    return String(
-      JSON.parse(wegasConfig).commons.language,
-    ).toUpperCase() as EditorLanguagesCode;
+  const lobbyLang = toEditorLanguage(readLocalStorageJson(LOBBY_LANGUAGE_KEY));
+  if (lobbyLang) return lobbyLang;
+
+  const legacyConfig = readLocalStorageJson('wegas-config') as
+    | { commons?: { language?: unknown } }
+    | undefined;
+  const legacyLang = toEditorLanguage(legacyConfig?.commons?.language);
+  if (legacyLang) return legacyLang;
+
+  return 'EN';
 }
 
 export function createTranslation(lang: string, value?: string): ITranslation {
