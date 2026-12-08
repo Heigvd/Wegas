@@ -11,7 +11,6 @@ import 'chartjs-plugin-dragdata';
 import ZoomPlugin from 'chartjs-plugin-zoom';
 import * as React from 'react';
 import { Scatter } from 'react-chartjs-2';
-import { ChartJSOrUndefined } from 'react-chartjs-2/dist/types';
 import { IScript } from 'wegas-ts-api';
 import { flex, halfOpacity } from '../../../css/classes';
 import { entityIs } from '../../../data/entities';
@@ -240,7 +239,7 @@ function PlayerScatterChart({
     scales: scales,
   };
 
-  const chartRef = React.useRef<ChartJSOrUndefined<'scatter'>>();
+  const chartRef = React.useRef<ChartJS<'scatter'>>(null);
   const [zoomEnabled, setZoomEnabled] = React.useState(false);
 
   const toggleZoomCb = React.useCallback(() => {
