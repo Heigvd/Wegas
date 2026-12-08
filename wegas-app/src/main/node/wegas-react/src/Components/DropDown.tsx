@@ -225,6 +225,9 @@ export function justifyDropMenu(
   const vertical = direction === 'down' || direction === 'up';
 
   if (menu != null && selector != null) {
+    // Clear sizes pinned by a previous call so we measure the natural content size
+    menu.style.removeProperty('width');
+    menu.style.removeProperty('height');
     const { width: containerWidth, height: containerHeight } =
       menu.getBoundingClientRect();
 
@@ -260,7 +263,10 @@ export function justifyDropMenu(
       menu.style.setProperty('width', values.width + 'px');
     }
     menu.style.setProperty('top', values.top + 'px');
-    menu.style.setProperty('height', values.height + 'px');
+    // Only pin the height when it had to shrink to fit; otherwise let it follow content
+    if (values.height !== containerHeight) {
+      menu.style.setProperty('height', values.height + 'px');
+    }
     menu.style.setProperty('position', 'fixed');
   }
 }
