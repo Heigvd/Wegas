@@ -1,5 +1,9 @@
 import { css, cx } from '@emotion/css';
 import * as React from 'react';
+import {
+  featuresCTX,
+  isFeatureEnabled,
+} from '../../Components/Contexts/FeaturesProvider';
 import { languagesCTX } from '../../Components/Contexts/LanguagesProvider';
 import { roleCTX } from '../../Components/Contexts/RoleProvider';
 import { MaxiLoader } from '../../Components/MaxiLoader';
@@ -216,6 +220,8 @@ export default function Layout() {
   const { lang } = React.useContext(languagesCTX);
   const [loading, setLoading] = React.useState(true);
   const { currentRole } = React.useContext(roleCTX);
+  const { currentFeatures } = React.useContext(featuresCTX);
+  const advancedMode = isFeatureEnabled(currentFeatures, 'ADVANCED');
 
   const scenaristPages = useAppSelector(
     scenaristPagesSelector,
@@ -249,9 +255,15 @@ export default function Layout() {
     selectRoleAvailableTabs(s, currentRole),
   );
 
+  // In the default scenarist layout, the theme editor is an advanced feature
+  const hideThemeEditor =
+    currentRole === DEFAULT_ROLES.SCENARIO_EDITOR.id && !advancedMode;
+
   const allLayoutPages =
     [
-      ...availableLayoutTabs,
+      ...(hideThemeEditor
+        ? availableLayoutTabs.filter(tab => tab.tabId !== 'Theme Editor')
+        : availableLayoutTabs),
       {
         tabId: 'Scenarist pages',
         items: [...scenaristPages]
