@@ -1,14 +1,22 @@
 import {
   Chart as ChartJS,
+  ChartEvent,
+  Filler,
   Legend,
+  LegendElement,
+  LegendItem,
   LinearScale,
   LineElement,
   Plugin,
   PointElement,
+  ScriptableContext,
   Tooltip,
+  TooltipItem,
 } from 'chart.js';
 import 'chartjs-plugin-dragdata';
 import ZoomPlugin from 'chartjs-plugin-zoom';
+import * as Color from 'color';
+import { merge } from 'lodash-es';
 import * as React from 'react';
 import { Scatter } from 'react-chartjs-2';
 import { IScript } from 'wegas-ts-api';
@@ -87,19 +95,229 @@ ChartJS.register(ChartJSDoubleClickPlugin);
 
 //////////////////////////////////////////////////////
 
-ChartJS.register(LinearScale, PointElement, LineElement, Legend, Tooltip);
+//////////////////////////////////////////////////////
+// Gradient area fills
+//////////////////////////////////////////////////////
+
+/** Default opacity at the top of an area fill */
+const DEFAULT_FILL_OPACITY = 0.6;
+/** Opacity at the bottom of a legend box, relative to its top */
+const LEGEND_GRADIENT_BOTTOM_RATIO = 0.2;
+
+function withOpacity(color: string, opacity: number): string {
+  try {
+    const c = Color(color);
+    return c.alpha(c.alpha() * opacity).string();
+  } catch {
+    return color;
+  }
+}
+
+function verticalGradient(
+  ctx: CanvasRenderingContext2D,
+  top: number,
+  bottom: number,
+  color: string,
+  topOpacity: number,
+  bottomOpacity: number,
+): CanvasGradient {
+  const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+  gradient.addColorStop(0, withOpacity(color, topOpacity));
+  gradient.addColorStop(1, withOpacity(color, bottomOpacity));
+  return gradient;
+}
+
+/**
+ * Scriptable backgroundColor fading from color (top of chart area) to transparent (bottom)
+ */
+function areaGradient(color: string, opacity: number) {
+  return (context: ScriptableContext<'line'>) => {
+    const { chart } = context;
+    const area = chart.chartArea;
+    if (!area) {
+      // initial layout not done yet
+      return withOpacity(color, opacity);
+    }
+    return verticalGradient(
+      chart.ctx,
+      area.top,
+      area.bottom,
+      color,
+      opacity,
+      0,
+    );
+  };
+}
+
+/** chart.legend typings omit the (public) hit boxes */
+interface LegendWithHitBoxes {
+  legendItems?: LegendItem[];
+  legendHitBoxes?: { top: number; height: number }[];
+}
+
+interface LegendGradientOptions {
+  /** gradient definition by dataset index */
+  series?: Record<number, { color: string; opacity: number }>;
+}
+
+/**
+ * The legend boxes are drawn outside the chart area, so the area gradient would be
+ * (almost) transparent there. This plugin gives each box its own gradient.
+ */
+const ChartJSLegendGradientPlugin: Plugin<'scatter'> = {
+  id: 'legendGradient',
+  beforeDraw: function (chart, _args, anyOptions) {
+    const options = anyOptions as unknown as LegendGradientOptions;
+    const legend = chart.legend as LegendWithHitBoxes | undefined;
+    if (!options?.series || !legend?.legendItems || !legend.legendHitBoxes) {
+      return;
+    }
+    legend.legendItems.forEach((item, i) => {
+      const box = legend.legendHitBoxes![i];
+      const gradient =
+        item.datasetIndex != null ? options.series![item.datasetIndex] : null;
+      if (box && gradient) {
+        item.fillStyle = verticalGradient(
+          chart.ctx,
+          box.top,
+          box.top + box.height,
+          gradient.color,
+          gradient.opacity,
+          gradient.opacity * LEGEND_GRADIENT_BOTTOM_RATIO,
+        );
+      }
+    });
+  },
+};
+
+ChartJS.register(ChartJSLegendGradientPlugin);
+
+//////////////////////////////////////////////////////
+
+ChartJS.register(
+  LinearScale,
+  PointElement,
+  LineElement,
+  Filler,
+  Legend,
+  Tooltip,
+);
 ChartJS.register(ZoomPlugin);
 
 type Point = { x: number; y: number };
 
+type AreaFill = 'none' | 'solid' | 'gradient';
+
 interface Data {
   label: string;
   points: Point[];
+  /** Legacy: background color of the points */
   fill?: string;
+  /** Main color of the serie (line, points and area) */
+  color?: string;
+  /** Fill the area between the line and y=0 */
+  areaFill?: AreaFill;
+  /** Opacity of the area fill (top of the gradient), default 0.6 */
+  fillOpacity?: number;
+  /** true: smooth monotone curve; number: bezier tension (0 = straight lines) */
+  smooth?: boolean | number;
+  /** Show the points (default true) */
+  showPoints?: boolean;
+  /** Width of the line, in pixels */
+  lineWidth?: number;
   allowDrag?: boolean;
 }
 
+type ChartStyle = 'default' | 'modern';
+
+const MODERN_TICK_COLOR = '#BFBFBF';
+const MODERN_GRID_COLOR = '#BFBFBF';
+
+const MODERN_SCALES = {
+  x: {
+    grid: { display: false },
+    border: { display: false },
+    ticks: { color: MODERN_TICK_COLOR },
+  },
+  y: {
+    grid: { color: MODERN_GRID_COLOR },
+    border: { display: false },
+    ticks: { color: MODERN_TICK_COLOR },
+  },
+};
+
+/** Line width of a serie highlighted from the legend */
+const HIGHLIGHT_LINE_WIDTH = 8;
+/** Point radius of a highlighted serie without line */
+const HIGHLIGHT_POINT_RADIUS = 6;
+
+/**
+ * Keep legend items in series order: the legend sorts by dataset "order",
+ * which is changed to draw the highlighted serie on top.
+ */
+function sortLegendBySerie(a: LegendItem, b: LegendItem): number {
+  return (a.datasetIndex ?? 0) - (b.datasetIndex ?? 0);
+}
+
+/** Default legend items, without border around the boxes */
+function legendLabelsWithoutBorder(chart: ChartJS): LegendItem[] {
+  return ChartJS.defaults.plugins.legend.labels
+    .generateLabels(chart)
+    .map(item => ({ ...item, lineWidth: 0 }));
+}
+
+const MODERN_LEGEND_LABELS = {
+  useBorderRadius: true,
+  borderRadius: 2,
+  boxWidth: 16,
+  boxHeight: 16,
+  padding: 16,
+};
+
+const TOOLTIP_BACKGROUND = '#555555';
+
+/**
+ * Tooltip showing the serie name and the y value, one serie at a time
+ */
+const TOOLTIP = {
+  backgroundColor: TOOLTIP_BACKGROUND,
+  titleColor: '#ffffff',
+  bodyColor: '#ffffff',
+  titleFont: { size: 12, weight: 'bold' as const },
+  bodyFont: { size: 12, weight: 'bold' as const },
+  titleAlign: 'left' as const,
+  bodyAlign: 'left' as const,
+  titleMarginBottom: 2,
+  padding: { x: 12, y: 6 },
+  cornerRadius: 5,
+  caretSize: 0,
+  displayColors: false,
+  // overlapping points: only show the first serie
+  filter: (_item: TooltipItem<'scatter'>, index: number) => index === 0,
+  callbacks: {
+    title: (items: TooltipItem<'scatter'>[]) => items[0]?.dataset.label ?? '',
+    label: (item: TooltipItem<'scatter'>) => {
+      const y = item.parsed.y;
+      if (y == null) {
+        return '';
+      }
+      return item.chart.scales.y?.getLabelForValue(y) ?? String(y);
+    },
+  },
+};
+
 type ChartProps = React.ComponentProps<typeof Scatter>;
+
+type LegendCb = (
+  e: ChartEvent,
+  item: LegendItem,
+  legend: LegendElement<'scatter'>,
+) => void;
+
+type ChartDatasetBackground =
+  | string
+  | undefined
+  | ((context: ScriptableContext<'line'>) => string | CanvasGradient);
 
 type DragCb = (
   e: MouseEvent,
@@ -112,6 +330,7 @@ type ValueCb = (value: { x: number; y: number }) => void;
 type ChartOptionsWithPlugins = ChartProps['options'] & {
   plugins?: {
     doubleClick?: DoubleClickOptions;
+    legendGradient?: LegendGradientOptions;
     dragData?: {
       /**
        * rounds the values to n decimal places
@@ -159,6 +378,8 @@ export interface PlayerScatterChartProps extends WegasComponentProps {
   legendPosition: 'top' | 'right' | 'bottom' | 'left';
   legendAlign: 'start' | 'center' | 'end';
   showLine: boolean;
+  chartStyle?: ChartStyle;
+  highlightFromLegend?: boolean;
   allowZoom: boolean;
   responsive: boolean;
   allowDoubleClick: boolean;
@@ -173,6 +394,8 @@ export interface PlayerScatterChartProps extends WegasComponentProps {
 function PlayerScatterChart({
   height,
   showLine,
+  chartStyle,
+  highlightFromLegend,
   allowZoom,
   responsive,
   series,
@@ -212,14 +435,78 @@ function PlayerScatterChart({
   //  const eMinX = useScriptableNumber(minX, context);
   //  const eMaxX = useScriptableNumber(maxX, context);
 
+  const modern = chartStyle === 'modern';
+
+  // Serie highlighted from the legend: hovered one first, else the pinned (clicked) one
+  const [hoveredSerie, setHoveredSerie] = React.useState<number>();
+  const [pinnedSerie, setPinnedSerie] = React.useState<number>();
+  const highlighted = highlightFromLegend
+    ? hoveredSerie ?? pinnedSerie
+    : undefined;
+
+  const onLegendHover = React.useCallback<LegendCb>((_e, item, legend) => {
+    legend.chart.canvas.style.cursor = 'pointer';
+    setHoveredSerie(item.datasetIndex);
+  }, []);
+  const onLegendLeave = React.useCallback<LegendCb>((_e, _item, legend) => {
+    legend.chart.canvas.style.cursor = '';
+    setHoveredSerie(undefined);
+  }, []);
+  const onLegendClick = React.useCallback<LegendCb>((_e, item) => {
+    setPinnedSerie(pinned =>
+      pinned === item.datasetIndex ? undefined : item.datasetIndex,
+    );
+  }, []);
+  const legendGradients: LegendGradientOptions['series'] = {};
+
   const chartData: ChartProps['data'] = {
     datasets: (evaluatedData || [])
       .filter(serie => !!serie)
-      .map(serie => {
+      .map((serie, index) => {
+        const baseColor = serie.color ?? serie.fill;
+        const areaFill: AreaFill = baseColor
+          ? serie.areaFill ?? 'none'
+          : 'none';
+        const filled = areaFill !== 'none';
+        const opacity = serie.fillOpacity ?? DEFAULT_FILL_OPACITY;
+
+        let backgroundColor: ChartDatasetBackground = serie.fill ?? serie.color;
+        if (areaFill === 'gradient') {
+          backgroundColor = areaGradient(baseColor!, opacity);
+          legendGradients[index] = { color: baseColor!, opacity };
+        } else if (areaFill === 'solid') {
+          backgroundColor = withOpacity(baseColor!, opacity);
+        }
+
+        const hidePoints = serie.showPoints === false;
+        // an area needs the line element, whatever the global showLine is
+        const hasLine = filled || showLine;
+        const isHighlighted = highlighted === index;
+
         return {
           label: serie.label,
           data: serie.points,
-          backgroundColor: serie.fill,
+          backgroundColor,
+          borderColor: isHighlighted ? baseColor : serie.color,
+          borderWidth:
+            isHighlighted && hasLine ? HIGHLIGHT_LINE_WIDTH : serie.lineWidth,
+          borderCapStyle: isHighlighted ? 'round' : undefined,
+          borderJoinStyle: isHighlighted ? 'round' : undefined,
+          // lower order is drawn on top
+          order: isHighlighted ? -1 : 0,
+          pointBackgroundColor: filled || isHighlighted ? baseColor : undefined,
+          pointBorderColor: isHighlighted ? baseColor : serie.color,
+          pointRadius:
+            isHighlighted && !hasLine
+              ? HIGHLIGHT_POINT_RADIUS
+              : hidePoints
+              ? 0
+              : undefined,
+          showLine: filled ? true : undefined,
+          fill: filled ? 'origin' : false,
+          tension: typeof serie.smooth === 'number' ? serie.smooth : undefined,
+          cubicInterpolationMode:
+            serie.smooth === true ? 'monotone' : undefined,
           pointHitRadius: allowDrag ? 5 : undefined,
           dragData: allowDrag,
         };
@@ -234,9 +521,27 @@ function PlayerScatterChart({
       legend: {
         position: legendPosition,
         align: legendAlign,
+        labels: {
+          ...(modern ? MODERN_LEGEND_LABELS : {}),
+          sort: sortLegendBySerie,
+          ...(modern || highlightFromLegend
+            ? { generateLabels: legendLabelsWithoutBorder }
+            : {}),
+        },
+        ...(highlightFromLegend
+          ? {
+              onHover: onLegendHover,
+              onLeave: onLegendLeave,
+              // replaces the default show/hide toggle
+              onClick: onLegendClick,
+            }
+          : {}),
       },
+      legendGradient: { series: legendGradients },
+      tooltip: TOOLTIP,
     },
-    scales: scales,
+    // user scales take precedence over the style preset
+    scales: modern ? merge({}, MODERN_SCALES, scales) : scales,
   };
 
   const chartRef = React.useRef<ChartJS<'scatter'>>(null);
@@ -332,7 +637,7 @@ registerComponent(
           language: 'TypeScript',
           label: 'Series',
           returnType: [
-            '{label: string, points:{x:number, y:number}[], fill?: string, allowDrag?: boolean}[]',
+            "{label: string, points:{x:number, y:number}[], fill?: string, color?: string, areaFill?: 'none' | 'solid' | 'gradient', fillOpacity?: number, smooth?: boolean | number, showPoints?: boolean, lineWidth?: number, allowDrag?: boolean}[]",
           ],
         },
       },
@@ -461,6 +766,16 @@ registerComponent(
       showLine: schemaProps.boolean({
         label: 'Show lines',
         value: false,
+      }),
+      highlightFromLegend: schemaProps.boolean({
+        label: 'Highlight serie from legend',
+        value: false,
+      }),
+      chartStyle: schemaProps.select({
+        label: 'Style',
+        value: 'default',
+        values: ['default', 'modern'],
+        required: false,
       }),
       allowZoom: schemaProps.boolean({
         label: 'Allow zoom',
