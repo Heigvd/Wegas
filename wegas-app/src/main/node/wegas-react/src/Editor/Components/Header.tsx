@@ -253,6 +253,7 @@ export default function Header() {
   const langSelector = useLangToggler();
   const loggerLevelTogglers = useLoggerLevelSelector();
   const authorizationTogglers = useAuthorizations();
+  const advancedMode = isFeatureEnabled(currentFeatures, 'ADVANCED');
 
   const teams = useAppSelector(s => {
     return Object.values(s.teams.entities);
@@ -378,7 +379,7 @@ export default function Header() {
                     }),
                   ),
                 },
-                ...(isAdmin ? [loggerLevelTogglers] : []),
+                ...((advancedMode || isAdmin) ? [loggerLevelTogglers] : []),
                 {
                   label: (
                     <div
@@ -396,7 +397,7 @@ export default function Header() {
                     </div>
                   ),
                 },
-                ...(isAdmin ? [authorizationTogglers] : []),
+                ...((advancedMode || isAdmin) ? [authorizationTogglers] : []),
               ]}
               buttonClassName={cx(
                 defaultMarginLeft,
@@ -433,14 +434,14 @@ export default function Header() {
             {isFeatureEnabled(currentFeatures, 'MODELER') && (
               <ModelPropagator gameModel={gameModel} />
             )}
-            {isFeatureEnabled(currentFeatures, 'ADVANCED') && (
+            {advancedMode && (
               <NotificationMenu className={componentMarginRight} />
             )}
             <DropMenu
               label={<IconComp icon="gamepad" />}
               items={[
                 langSelector,
-                ...(isFeatureEnabled(currentFeatures, 'ADVANCED')
+                ...(advancedMode
                   ? [teamsMenuItem, createExtraTestPlayerItem]
                   : []),
               ]}
