@@ -202,14 +202,6 @@ function DnDTabLayoutHeader({
   const showAddTab =
     otherTabs != null && flatFindUsableTabs(otherTabs).length > 0;
 
-  const allTabs: DnDTabs = components.map(c => {
-      return {
-        value: c.tabId,
-        label: c.tabId,
-      }
-  });
-
-
   // since componenets may have empty slot
   const indexedComponents = [...components.map((component, index) => ({ component, index}))].filter(x => x);
 
@@ -275,19 +267,6 @@ function DnDTabLayoutHeader({
       <div className={spacerStyle}></div>
       <div className={toolsStyle}>
         <div className={fadeStyle}></div>
-        <CustomTab
-          className={plusTabClassName ? plusTabClassName : plusTabStyle}
-        >
-          <DropMenu
-            items={translateTabs(allTabs, i18nTabsNames)}
-            icon="caret-down"
-            buttonClassName={noPadding}
-            onSelect={i => {
-              onSelect && onSelect(i.value);
-            }}
-          />
-        </CustomTab>
-
         {showAddTab && (
           <CustomTab
             className={plusTabClassName ? plusTabClassName : plusTabStyle}
