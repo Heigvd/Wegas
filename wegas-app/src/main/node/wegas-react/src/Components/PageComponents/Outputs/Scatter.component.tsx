@@ -204,29 +204,7 @@ ChartJS.register(
 );
 ChartJS.register(ZoomPlugin);
 
-type Point = { x: number; y: number };
-
-type AreaFill = 'none' | 'solid' | 'gradient';
-
-interface Data {
-  label: string;
-  points: Point[];
-  /** Legacy: background color of the points */
-  fill?: string;
-  /** Main color of the serie (line, points and area) */
-  color?: string;
-  /** Fill the area between the line and y=0 */
-  areaFill?: AreaFill;
-  /** Opacity of the area fill (top of the gradient), default 0.6 */
-  fillOpacity?: number;
-  /** true: smooth monotone curve; number: bezier tension (0 = straight lines) */
-  smooth?: boolean | number;
-  /** Show the points (default true) */
-  showPoints?: boolean;
-  /** Width of the line, in pixels */
-  lineWidth?: number;
-  allowDrag?: boolean;
-}
+// ScatterSerie, ScatterSerieStyle, ScatterPoint and ScatterAreaFill: see types/ScatterTypes.d.ts
 
 type ChartStyle = 'default' | 'modern';
 
@@ -276,32 +254,61 @@ const MODERN_LEGEND_LABELS = {
 
 const TOOLTIP_BACKGROUND = '#555555';
 
+const TOOLTIP_FALLBACK_COLOR = '#ffffff';
+
+/** Solid color of a serie, for the tooltip color box (area may be a gradient) */
+function serieSolidColor(item: TooltipItem<'scatter'>): string {
+  const { pointBackgroundColor, backgroundColor, borderColor } = item.dataset;
+  for (const color of [pointBackgroundColor, backgroundColor, borderColor]) {
+    if (typeof color === 'string') {
+      return color;
+    }
+  }
+  return TOOLTIP_FALLBACK_COLOR;
+}
+
+function formatY(item: TooltipItem<'scatter'>): string {
+  const y = item.parsed.y;
+  if (y == null) {
+    return '';
+  }
+  return item.chart.scales.y?.getLabelForValue(y) ?? String(y);
+}
+
 /**
- * Tooltip showing the serie name and the y value, one serie at a time
+ * Tooltip: one line per hovered serie (several when points overlap),
+ * with the serie color box, then "name: value"
  */
 const TOOLTIP = {
   backgroundColor: TOOLTIP_BACKGROUND,
-  titleColor: '#ffffff',
   bodyColor: '#ffffff',
-  titleFont: { size: 12, weight: 'bold' as const },
   bodyFont: { size: 12, weight: 'bold' as const },
-  titleAlign: 'left' as const,
   bodyAlign: 'left' as const,
-  titleMarginBottom: 2,
   padding: { x: 12, y: 6 },
   cornerRadius: 5,
   caretSize: 0,
-  displayColors: false,
-  // overlapping points: only show the first serie
-  filter: (_item: TooltipItem<'scatter'>, index: number) => index === 0,
+  displayColors: true,
+  // Chart.js draws the color 1px inside a box filled with multiKeyBackground (white
+  // by default), with gaps in rounded corners. Make that box transparent and cover
+  // the gaps with a 3px border of the serie color (see labelColor).
+  // Half of the border is outside: 9px box + 1.5px on each side = 12px visible.
+  multiKeyBackground: 'transparent',
+  boxWidth: 9,
+  boxHeight: 9,
+  boxPadding: 5.5,
   callbacks: {
-    title: (items: TooltipItem<'scatter'>[]) => items[0]?.dataset.label ?? '',
-    label: (item: TooltipItem<'scatter'>) => {
-      const y = item.parsed.y;
-      if (y == null) {
-        return '';
-      }
-      return item.chart.scales.y?.getLabelForValue(y) ?? String(y);
+    title: () => '',
+    label: (item: TooltipItem<'scatter'>) =>
+      `${item.dataset.label ?? ''}: ${formatY(item)}`,
+    labelColor: (item: TooltipItem<'scatter'>) => {
+      const color = serieSolidColor(item);
+      return {
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 3,
+        // + 1.5px of border outside = 2px visible radius
+        borderRadius: 0.5,
+      };
     },
   },
 };
@@ -414,7 +421,7 @@ function PlayerScatterChart({
   options,
   context,
 }: PlayerScatterChartProps): JSX.Element {
-  const evaluatedData = useScript<Data[]>(series, context);
+  const evaluatedData = useScript<ScatterSerie[]>(series, context);
 
   const contextRef = React.useRef(context);
   contextRef.current = context;
@@ -463,14 +470,16 @@ function PlayerScatterChart({
     datasets: (evaluatedData || [])
       .filter(serie => !!serie)
       .map((serie, index) => {
-        const baseColor = serie.color ?? serie.fill;
-        const areaFill: AreaFill = baseColor
-          ? serie.areaFill ?? 'none'
+        const serieStyle = serie.style ?? {};
+        const baseColor = serieStyle.color ?? serie.fill;
+        const areaFill: ScatterAreaFill = baseColor
+          ? serieStyle.areaFill ?? 'none'
           : 'none';
         const filled = areaFill !== 'none';
-        const opacity = serie.fillOpacity ?? DEFAULT_FILL_OPACITY;
+        const opacity = serieStyle.fillOpacity ?? DEFAULT_FILL_OPACITY;
 
-        let backgroundColor: ChartDatasetBackground = serie.fill ?? serie.color;
+        let backgroundColor: ChartDatasetBackground =
+          serie.fill ?? serieStyle.color;
         if (areaFill === 'gradient') {
           backgroundColor = areaGradient(baseColor!, opacity);
           legendGradients[index] = { color: baseColor!, opacity };
@@ -478,7 +487,7 @@ function PlayerScatterChart({
           backgroundColor = withOpacity(baseColor!, opacity);
         }
 
-        const hidePoints = serie.showPoints === false;
+        const hidePoints = serieStyle.showPoints === false;
         // an area needs the line element, whatever the global showLine is
         const hasLine = filled || showLine;
         const isHighlighted = highlighted === index;
@@ -487,15 +496,17 @@ function PlayerScatterChart({
           label: serie.label,
           data: serie.points,
           backgroundColor,
-          borderColor: isHighlighted ? baseColor : serie.color,
+          borderColor: isHighlighted ? baseColor : serieStyle.color,
           borderWidth:
-            isHighlighted && hasLine ? HIGHLIGHT_LINE_WIDTH : serie.lineWidth,
+            isHighlighted && hasLine
+              ? HIGHLIGHT_LINE_WIDTH
+              : serieStyle.lineWidth,
           borderCapStyle: isHighlighted ? 'round' : undefined,
           borderJoinStyle: isHighlighted ? 'round' : undefined,
           // lower order is drawn on top
           order: isHighlighted ? -1 : 0,
           pointBackgroundColor: filled || isHighlighted ? baseColor : undefined,
-          pointBorderColor: isHighlighted ? baseColor : serie.color,
+          pointBorderColor: isHighlighted ? baseColor : serieStyle.color,
           pointRadius:
             isHighlighted && !hasLine
               ? HIGHLIGHT_POINT_RADIUS
@@ -504,9 +515,12 @@ function PlayerScatterChart({
               : undefined,
           showLine: filled ? true : undefined,
           fill: filled ? 'origin' : false,
-          tension: typeof serie.smooth === 'number' ? serie.smooth : undefined,
+          tension:
+            typeof serieStyle.smooth === 'number'
+              ? serieStyle.smooth
+              : undefined,
           cubicInterpolationMode:
-            serie.smooth === true ? 'monotone' : undefined,
+            serieStyle.smooth === true ? 'monotone' : undefined,
           pointHitRadius: allowDrag ? 5 : undefined,
           dragData: allowDrag,
         };
@@ -636,9 +650,8 @@ registerComponent(
           type: 'customscript',
           language: 'TypeScript',
           label: 'Series',
-          returnType: [
-            "{label: string, points:{x:number, y:number}[], fill?: string, color?: string, areaFill?: 'none' | 'solid' | 'gradient', fillOpacity?: number, smooth?: boolean | number, showPoints?: boolean, lineWidth?: number, allowDrag?: boolean}[]",
-          ],
+          // see types/ScatterTypes.d.ts, also loaded in the script editor
+          returnType: ['ScatterSerie[]'],
         },
       },
       legendPosition: schemaProps.select({
