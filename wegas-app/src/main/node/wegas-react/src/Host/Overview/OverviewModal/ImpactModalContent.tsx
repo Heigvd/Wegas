@@ -6,7 +6,7 @@ import { globals } from '../../../Components/Hooks/sandbox';
 import { Button } from '../../../Components/Inputs/Buttons/Button';
 import { schemaProps } from '../../../Components/PageComponents/tools/schemaProps';
 import { TabLayout } from '../../../Components/TabLayout/TabLayout';
-import { themeVar } from '../../../Components/Theme/ThemeVars';
+import { themeVar, trainerTheme } from '../../../Components/Theme/ThemeVars';
 import {
   autoMargin,
   autoScroll,
@@ -17,14 +17,13 @@ import {
   flexDistribute,
   flexRow,
   grow,
-  hidden,
   textCenter,
 } from '../../../css/classes';
 import { asyncRunLoadedScript } from '../../../store/slices/variableInstances';
 import { selectCurrentGame } from '../../../store/slices/game';
 import { parseEvent } from '../../../Editor/Components/EntityEditor';
 import { ReparentableRoot } from '../../../Editor/Components/Reparentable';
-import { classOrNothing } from '../../../Helper/className';
+import { IconComp } from '../../../Editor/Components/Views/FontAwesome';
 import { wwarn } from '../../../Helper/wegaslog';
 import { tabsLineStyle } from '../../HostLayout';
 import { ActionItem } from '../Overview';
@@ -72,16 +71,245 @@ const errorMessageContainerStyle = css({
   textAlign: 'center',
   height: 'auto',
   color: themeVar.colors.ErrorColor,
-  opacity: 1,
-  transition: 'opacity .5s',
-  '&.hidden': {
-    opacity: 0,
-    height: '0px',
-  },
-  '&.success': {
-    color: themeVar.colors.SuccessColor,
-  },
 });
+
+const successOverlayStyle = css({
+  position: 'absolute',
+  inset: 0,
+  zIndex: 1,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  borderRadius: themeVar.dimensions.BorderRadius,
+  backgroundColor: `color-mix(in srgb, ${themeVar.colors.BackgroundColor} 85%, transparent)`,
+  color: trainerTheme.values.colors['Primary color'],
+  fontSize: '96px',
+});
+
+type ImpactResult =
+  | { status: 'success' }
+  | { status: 'error'; messages: string[] }
+  // Applied to some teams/scripts only: applying again would duplicate it
+  | { status: 'partial'; messages: string[] };
+
+interface ImpactScript {
+  script: string;
+  payload?: UnknownValuesObject;
+}
+
+/**
+ * Runs the scripts one after the other for a single team.
+ * Returns the error messages raised by the server and the number of scripts
+ * that were successfully applied
+ */
+async function runTeamImpact(
+  scripts: ImpactScript[],
+  player: Readonly<IPlayer> | undefined,
+  team: STeam | undefined,
+): Promise<{ errors: string[]; applied: number }> {
+  // Without a player, the server would run the script on the current (trainer) player
+  if (player == null) {
+    return {
+      errors: [`No player in team "${team?.getName() ?? ''}"`],
+      applied: 0,
+    };
+  }
+  const errors: string[] = [];
+  let applied = 0;
+  for (const { script, payload } of scripts) {
+    try {
+      const response = await asyncRunLoadedScript(
+        selectCurrentGame().id!,
+        script,
+        player,
+        undefined,
+        payload != null ? { team: team?.getEntity(), payload } : undefined,
+      );
+      if (response.events.length > 0) {
+        const exceptionEvent: WegasEvent = {
+          ...response.events[0],
+          timestamp: new Date().getTime(),
+          unread: true,
+        };
+        errors.push(parseEvent(exceptionEvent).message);
+      } else {
+        applied++;
+      }
+    } catch (e) {
+      wwarn(e);
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
+  }
+  return { errors, applied };
+}
+
+/**
+ * Builds a feedback stating explicitly which teams received the impact and which did not
+ */
+function buildFeedback(
+  targets: [Readonly<IPlayer> | undefined, STeam | undefined][],
+  results: { errors: string[]; applied: number }[],
+  nbScripts: number,
+  multipleTeams: boolean,
+): string[] {
+  const teamName = (t: STeam | undefined) => `"${t?.getName() ?? ''}"`;
+  const errorsOf = (errors: string[]) => {
+    const msgs = errors.filter(m => m.trim().length > 0);
+    return msgs.length > 0 ? msgs.join(' / ') : 'unknown error';
+  };
+
+  if (!multipleTeams) {
+    const { errors, applied } = results[0];
+    const messages = [`Impact failed: ${errorsOf(errors)}`];
+    if (applied > 0) {
+      messages.push(
+        `${applied} / ${nbScripts} impacts were applied anyway, check the team before applying again`,
+      );
+    }
+    return messages;
+  }
+
+  const fullyApplied: string[] = [];
+  const partiallyApplied: string[] = [];
+  const notApplied: string[] = [];
+  targets.forEach(([, t], i) => {
+    const { errors, applied } = results[i];
+    if (errors.length === 0) {
+      fullyApplied.push(teamName(t));
+    } else if (applied > 0) {
+      partiallyApplied.push(
+        `${teamName(t)} (${applied} / ${nbScripts} applied): ${errorsOf(
+          errors,
+        )}`,
+      );
+    } else {
+      notApplied.push(`${teamName(t)}: ${errorsOf(errors)}`);
+    }
+  });
+
+  const messages: string[] = [];
+  if (fullyApplied.length > 0) {
+    messages.push(`Impact applied to: ${fullyApplied.join(', ')}`);
+  }
+  if (partiallyApplied.length > 0) {
+    messages.push('Impact partially applied to:', ...partiallyApplied);
+  }
+  if (notApplied.length > 0) {
+    messages.push('Impact NOT applied to:', ...notApplied);
+  }
+  return messages;
+}
+
+/**
+ * Validates the forms, then runs the impact on every targeted team and
+ * exposes the result once all teams are done
+ */
+function useImpactRunner(
+  team: STeam | STeam[] | undefined,
+  onExit: () => void,
+  refreshOverview: () => void,
+) {
+  const [running, setRunning] = React.useState<boolean>(false);
+  const [result, setResult] = React.useState<ImpactResult>();
+
+  const player = Array.isArray(team)
+    ? team.map(t => t?.getPlayers()[0]?.getEntity())
+    : team?.getPlayers()[0]?.getEntity();
+
+  // Avoid rerenders
+  const onExitRef = React.useRef(onExit);
+  onExitRef.current = onExit;
+
+  React.useEffect(() => {
+    if (result == null) {
+      return;
+    }
+    // A partial result stays displayed (and blocks Apply) until the modal is closed
+    if (result.status === 'partial') {
+      return;
+    }
+    // Close the modal after a success, hide the errors otherwise
+    const timeout =
+      result.status === 'success'
+        ? setTimeout(() => onExitRef.current(), 3000)
+        : setTimeout(() => setResult(undefined), 5000);
+    return () => clearTimeout(timeout);
+  }, [result]);
+
+  const apply = React.useCallback(
+    (forms: (JSONForm | null)[], scripts: ImpactScript[]) => {
+      const nbInvalid = forms.reduce(
+        (acc, form) => acc + (form?.validate().length ?? 0),
+        0,
+      );
+      if (nbInvalid > 0) {
+        setResult({
+          status: 'error',
+          messages: ['Some values are invalid, impact not applied'],
+        });
+        return;
+      }
+
+      const targets: [Readonly<IPlayer> | undefined, STeam | undefined][] =
+        Array.isArray(team) && Array.isArray(player)
+          ? // When targeting all teams, skip the empty ones
+            team
+              .map((t, i): [Readonly<IPlayer> | undefined, STeam] => [
+                player[i],
+                t,
+              ])
+              .filter(([p]) => p != null)
+          : !Array.isArray(team) && !Array.isArray(player)
+          ? [[player, team]]
+          : [];
+
+      if (targets.length === 0) {
+        setResult({
+          status: 'error',
+          messages: ['No team with players, impact not applied'],
+        });
+        return;
+      }
+
+      setResult(undefined);
+      setRunning(true);
+      Promise.all(targets.map(([p, t]) => runTeamImpact(scripts, p, t))).then(
+        teamResults => {
+          setRunning(false);
+          refreshOverview();
+          if (teamResults.every(r => r.errors.length === 0)) {
+            setResult({ status: 'success' });
+            return;
+          }
+          const messages = buildFeedback(
+            targets,
+            teamResults,
+            scripts.length,
+            Array.isArray(team),
+          );
+          // If something was applied, applying again would apply it twice
+          const somethingApplied = teamResults.some(r => r.applied > 0);
+          setResult({
+            status: somethingApplied ? 'partial' : 'error',
+            messages,
+          });
+        },
+      );
+    },
+    [team, player, refreshOverview],
+  );
+
+  const applyDisabled =
+    player == null || running || result?.status === 'partial';
+  const applyTooltip =
+    player == null
+      ? 'No player in this team'
+      : result?.status === 'partial'
+      ? 'Impact partially applied, close the window before applying again'
+      : 'Apply impact';
+
+  return { running, result, apply, applyDisabled, applyTooltip };
+}
 
 interface ImpactModalComputedContentProps {
   team: STeam | STeam[] | undefined;
@@ -97,97 +325,17 @@ export function ImpactModalComputedContent({
   refreshOverview,
 }: ImpactModalComputedContentProps) {
   const [payloads, setPayloads] = React.useState<UnknownValuesObject[]>([]);
+  const forms = React.useRef<(JSONForm | null)[]>([]);
 
-  const [showResults, setShowResults] = React.useState<boolean>(false);
-  const [nbTeamErrored, setNbTeamErrored] = React.useState<number>(0);
-  const [feedbacks, setFeedbacks] = React.useState<string[]>([]);
-
-  function resetResults(): void {
-    setShowResults(false);
-    setNbTeamErrored(0);
-    setFeedbacks([]);
-  }
-
-  const recursiveScript = React.useCallback(
-    (
-      functions: string[],
-      payloads: UnknownValuesObject[],
-      player: Readonly<IPlayer> | undefined,
-      team: STeam | undefined,
-      onExit: () => void,
-      refreshOverview: () => void,
-      index: number = 0,
-    ) => {
-      if (index >= functions.length) {
-        refreshOverview();
-        onExit();
-      } else {
-        asyncRunLoadedScript(
-          selectCurrentGame().id!,
-          functions[index],
-          player,
-          undefined,
-          {
-            team: team?.getEntity(),
-            payload: payloads[index],
-          },
-        )
-          .then(response => {
-            setShowResults(true);
-            if (response.events.length > 0) {
-              const exceptionEvent: WegasEvent = {
-                ...response.events[0],
-                timestamp: new Date().getTime(),
-                unread: true,
-              };
-              setNbTeamErrored(value => value + 1);
-              const message = parseEvent(exceptionEvent).message;
-              if (message.trim().length > 0) {
-                setFeedbacks(feedback => {
-                  if (!feedback.includes(message)) {
-                    return feedback.concat(message);
-                  }
-                  return feedback;
-                });
-              }
-              return true;
-            }
-            return false;
-          })
-          .then((errorOccurred: boolean) => {
-            recursiveScript(
-              functions,
-              payloads,
-              player,
-              team,
-              errorOccurred ? () => {} : () => setTimeout(onExit, 2000),
-              refreshOverview,
-              index + 1,
-            );
-          });
-      }
-    },
-    [],
+  const { result, apply, applyDisabled, applyTooltip } = useImpactRunner(
+    team,
+    onExit,
+    refreshOverview,
   );
-
-  React.useEffect(() => {
-    const timeout = setTimeout(() => {
-      resetResults();
-    }, 5000);
-
-    return () => clearTimeout(timeout);
-  }, [showResults]);
-
-  const functions = actions.map(({ doFn }) => {
-    return `(${doFn})(team,payload)`;
-  });
-
-  const player = Array.isArray(team)
-    ? team.map(t => t?.getPlayers()[0].getEntity())
-    : team?.getPlayers()[0].getEntity();
 
   return (
     <div className={cx(flex, flexColumn, expandBoth)}>
+      {result?.status === 'success' && <SuccessOverlay />}
       <div className={cx(flex, flexColumn, grow, autoScroll)}>
         {actions.map(({ schemaFn }, index) => {
           const schema = globals.Function(`return (${schemaFn})()`)();
@@ -199,6 +347,9 @@ export function ImpactModalComputedContent({
               <h3 className={subTitleStyle}>{schema.description}</h3>
               <div className={cx(autoScroll, jsonFormStyle, smartLabels)}>
                 <JSONForm
+                  ref={form => {
+                    forms.current[index] = form;
+                  }}
                   value={payloads[index] || {}}
                   schema={schema}
                   onChange={values =>
@@ -213,50 +364,23 @@ export function ImpactModalComputedContent({
           );
         })}
       </div>
-      {showResults && (
-        <DisplayFeedbacks
-          team={team}
-          nbTeamErrored={nbTeamErrored}
-          feedbacks={feedbacks}
-        />
+      {(result?.status === 'error' || result?.status === 'partial') && (
+        <DisplayFeedbacks messages={result.messages} />
       )}
-      <div
-        className={cx(
-          flex,
-          flexRow,
-          flexDistribute,
-          modalButtonsContainer,
-          showResults ? hidden : '',
-        )}
-      >
+      <div className={cx(flex, flexRow, flexDistribute, modalButtonsContainer)}>
         <Button
-          disabled={player == null}
-          tooltip={player == null ? 'No player in this team' : 'Apply impact'}
+          disabled={applyDisabled}
+          tooltip={applyTooltip}
           label="Apply impact"
-          onClick={() => {
-            resetResults();
-            if (Array.isArray(team) && Array.isArray(player)) {
-              team.map((t, i) => {
-                recursiveScript(
-                  functions,
-                  payloads,
-                  player[i],
-                  t,
-                  onExit,
-                  refreshOverview,
-                );
-              });
-            } else if (!Array.isArray(team) && !Array.isArray(player)) {
-              recursiveScript(
-                functions,
-                payloads,
-                player,
-                team,
-                onExit,
-                refreshOverview,
-              );
-            }
-          }}
+          onClick={() =>
+            apply(
+              forms.current.slice(0, actions.length),
+              actions.map(({ doFn }, index) => ({
+                script: `(${doFn})(team,payload)`,
+                payload: payloads[index] || {},
+              })),
+            )
+          }
         />
       </div>
     </div>
@@ -280,101 +404,34 @@ export function ImpactModalAdvancedContent({
   refreshOverview,
 }: ImpactModalAdvancedContentProps) {
   const [script, setScript] = React.useState('');
+  const form = React.useRef<JSONForm>(null);
 
-  const [showResults, setShowResults] = React.useState<boolean>(false);
-  const [nbTeamErrored, setNbTeamErrored] = React.useState<number>(0);
-  const [feedbacks, setFeedbacks] = React.useState<string[]>([]);
-
-  function resetResults(): void {
-    setShowResults(false);
-    setNbTeamErrored(0);
-    setFeedbacks([]);
-  }
-
-  const runScript = React.useCallback(
-    (player: Readonly<IPlayer> | undefined) => {
-      asyncRunLoadedScript(selectCurrentGame().id!, script, player)
-        .then(response => {
-          setShowResults(true);
-          if (response.events.length > 0) {
-            const exceptionEvent: WegasEvent = {
-              ...response.events[0],
-              timestamp: new Date().getTime(),
-              unread: true,
-            };
-            setNbTeamErrored(value => value + 1);
-            const message = parseEvent(exceptionEvent).message;
-            if (message.trim().length > 0) {
-              setFeedbacks(feedback => {
-                if (!feedback.includes(message)) {
-                  return feedback.concat(message);
-                }
-                return feedback;
-              });
-            }
-          } else {
-            setTimeout(() => {
-              onExit();
-              refreshOverview();
-            }, 2000);
-          }
-        });
-    },
-    [script, onExit, refreshOverview, setNbTeamErrored, setFeedbacks],
+  const { result, apply, applyDisabled, applyTooltip } = useImpactRunner(
+    team,
+    onExit,
+    refreshOverview,
   );
-
-  React.useEffect(() => {
-    const timeout = setTimeout(() => {
-      resetResults();
-    }, 5000);
-
-    return () => clearTimeout(timeout);
-  }, [showResults]);
-
-  const player = Array.isArray(team)
-    ? team.map(t => t?.getPlayers()[0].getEntity())
-    : team?.getPlayers()[0].getEntity();
 
   return (
     <div className={cx(flex, flexColumn, grow, advancedImpactModalStyle)}>
+      {result?.status === 'success' && <SuccessOverlay />}
       <JSONForm
+        ref={form}
         value={{ script }}
         schema={advancedImpactSchema}
         onChange={({ script }) => {
           setScript(script);
         }}
       />
-      {showResults && (
-        <DisplayFeedbacks
-          team={team}
-          nbTeamErrored={nbTeamErrored}
-          feedbacks={feedbacks}
-        />
+      {(result?.status === 'error' || result?.status === 'partial') && (
+        <DisplayFeedbacks messages={result.messages} />
       )}
-      <div
-        className={cx(
-          flex,
-          flexRow,
-          flexDistribute,
-          modalButtonsContainer,
-          showResults ? hidden : '',
-        )}
-      >
+      <div className={cx(flex, flexRow, flexDistribute, modalButtonsContainer)}>
         <Button
-          disabled={player == null}
-          tooltip={player == null ? 'No player in this team' : 'Apply impact'}
+          disabled={applyDisabled}
+          tooltip={applyTooltip}
           label="Apply impact"
-          onClick={() => {
-            resetResults();
-            if (Array.isArray(team) && Array.isArray(player)) {
-              team.map((_t, i) => {
-                runScript(player[i]);
-              });
-            } else if (!Array.isArray(team) && !Array.isArray(player)) {
-              runScript(player);
-            }
-            refreshOverview();
-          }}
+          onClick={() => apply([form.current], [{ script }])}
         />
       </div>
     </div>
@@ -452,29 +509,20 @@ export function ImpactModalContent({
   }
 }
 
-function DisplayFeedbacks({
-  team,
-  nbTeamErrored,
-  feedbacks,
-}: {
-  team: ImpactModalComputedContentProps['team'];
-  nbTeamErrored: number;
-  feedbacks: string[];
-}): JSX.Element {
+function SuccessOverlay(): JSX.Element {
   return (
-    <div
-      className={cx(
-        errorMessageContainerStyle,
-        classOrNothing('success', nbTeamErrored < 1),
-      )}
-    >
-      {nbTeamErrored < 1 && <div>Impact successfully applied</div>}
-      {nbTeamErrored > 0 && Array.isArray(team) && (
-        <div>{`a problem occurred in ${nbTeamErrored} / ${team.length} teams`}</div>
-      )}
-      {feedbacks.map((msg: string) => {
+    <div className={successOverlayStyle} title="Impact successfully applied">
+      <IconComp icon="check" />
+    </div>
+  );
+}
+
+function DisplayFeedbacks({ messages }: { messages: string[] }): JSX.Element {
+  return (
+    <div className={errorMessageContainerStyle}>
+      {messages.map((msg: string, index: number) => {
         return (
-          <div key={msg} className={cx(textCenter, autoMargin)}>
+          <div key={index} className={cx(textCenter, autoMargin)}>
             {msg}
           </div>
         );
