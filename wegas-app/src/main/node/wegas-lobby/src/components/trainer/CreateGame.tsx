@@ -60,20 +60,15 @@ export default function CreateGame({ close }: CreateGameProps): JSX.Element {
     }
   }, []);
 
-  const mStatus = gameModels.status.MODEL.LIVE;
   const sStatus = gameModels.status.SCENARIO.LIVE;
 
   React.useEffect(() => {
     if (sStatus == 'NOT_INITIALIZED') {
       dispatch(getGameModels({ status: 'LIVE', type: 'SCENARIO' }));
     }
+  }, [sStatus, dispatch]);
 
-    if (mStatus == 'NOT_INITIALIZED') {
-      dispatch(getGameModels({ status: 'LIVE', type: 'MODEL' }));
-    }
-  }, [sStatus, mStatus, dispatch]);
-
-  if (mStatus != 'READY' || sStatus != 'READY') {
+  if (sStatus != 'READY') {
     return <InlineLoading />;
   } else {
     const options = gameModels.gamemodels
