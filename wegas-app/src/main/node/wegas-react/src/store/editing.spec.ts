@@ -120,6 +120,33 @@ describe('edition slice', () => {
     });
   });
 
+  it('marks a selected instance as saved and an edited one as pending', () => {
+    const store = makeStore();
+    store.dispatch(
+      variableEdit({ entity: { '@class': 'NumberDescriptor', id: 3 } as never }),
+    );
+    store.dispatch(instanceEditor({ open: true }));
+
+    // selecting an instance in the list: nothing to save
+    store.dispatch(instanceEdit({ instance: { id: 10 } as never, saved: true }));
+    expect(store.getState().edition.current).toMatchObject({
+      instanceEditing: { editedInstance: { instance: { id: 10 }, saved: true } },
+    });
+
+    // editing it in the form: pending changes
+    store.dispatch(instanceEdit({ instance: { id: 10, value: 1 } as never }));
+    expect(store.getState().edition.current).toMatchObject({
+      instanceEditing: {
+        editedInstance: { instance: { id: 10, value: 1 }, saved: false },
+      },
+    });
+
+    store.dispatch(instanceSave());
+    expect(store.getState().edition.current).toMatchObject({
+      instanceEditing: { editedInstance: { saved: true } },
+    });
+  });
+
   it('ignores instance actions on a non-variable edition', () => {
     const store = makeStore();
     store.dispatch(variableCreate({ '@class': 'NumberDescriptor' as never }));

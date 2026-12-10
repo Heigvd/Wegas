@@ -492,7 +492,7 @@ export function useOnEditionChangesModal(
       (pathEntity != null && pathEntity.id !== variableId) ||
       (isEditingVariable(state) &&
         state.instanceEditing?.editedInstance != null &&
-        state.instanceEditing.editedInstance.saved);
+        !state.instanceEditing.editedInstance.saved);
 
     if (unsaved) {
       showModal(
