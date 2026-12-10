@@ -102,7 +102,8 @@ const languageChoiceCbxStyle = css({
 const translationContainerStyle = (nbLanguages: number) => {
   return css({
     display: 'grid',
-    gridTemplateColumns: new Array(nbLanguages).fill('auto').join(' '),
+    // Equal-width columns: minmax(0, 1fr) keeps the split even regardless of content size
+    gridTemplateColumns: `repeat(${nbLanguages}, minmax(0, 1fr))`,
   });
 };
 
