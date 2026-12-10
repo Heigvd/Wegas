@@ -1,4 +1,5 @@
 import { css, cx } from '@emotion/css';
+import { isEqual } from 'lodash-es';
 import * as React from 'react';
 import { IVariableInstance } from 'wegas-ts-api';
 import { VariableInstanceAPI } from '../../../API/variableInstance.api';
@@ -206,6 +207,8 @@ export function InstanceProperties({
               scopedDispatch(
                 instanceEdit({
                   instance: newEntity as IVariableInstance,
+                  // if same as before => hide save button
+                  saved: isEqual(newEntity, instance),
                 }),
               );
             }}

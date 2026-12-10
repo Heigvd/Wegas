@@ -10,7 +10,6 @@ import { themeVar } from '../../../../Components/Theme/ThemeVars';
 import { flex, grow, secondaryButtonStyle } from '../../../../css/classes';
 import { runScript } from '../../../../store/slices/variableInstances';
 import { selectCurrentPlayer } from '../../../../store/slices/players';
-import { createScript } from '../../../../Helper/wegasEntites';
 import { wwarn } from '../../../../Helper/wegaslog';
 import { editorTabsTranslations } from '../../../../i18n/editorTabs/editorTabs';
 import { useInternalTranslate } from '../../../../i18n/internalTranslator';
@@ -113,13 +112,32 @@ export function Script({
     [context],
   );
 
+  // The stored script carries more than content/language (e.g. parentId,
+  // parentType): keep a ref, so that typing the original code back gives an
+  // object equal to the stored one and avoids a dirty form.
+  // Kept in a ref so onCodeChange stays stable: TempScriptEditor subscribes a
+  // new Monaco listener (never disposed) each time its onChange changes.
+  // ==> See PMG-257-listener-leak PR
+  const storedScriptRef = React.useRef<IScript>();
+  storedScriptRef.current =
+    value != null && typeof value === 'object' ? value : undefined;
+
   const onCodeChange = React.useCallback(
-    (value: string) => {
-      if (value !== script.current) {
-        script.current = value;
-        onChange(
-          createScript(value, isClientMode(mode) ? 'typescript' : 'javascript'),
-        );
+    (code: string) => {
+      if (code !== script.current) {
+        script.current = code;
+        const storedScript = storedScriptRef.current;
+        const language = isClientMode(mode) ? 'typescript' : 'javascript';
+        // keep the stored spelling (e.g. legacy "JavaScript") to avoid dirty form
+        const keepStoredLanguage =
+          storedScript?.language?.toLowerCase() === language;
+
+        onChange({
+          ...storedScript,
+          '@class': 'Script',
+          content: code,
+          language: keepStoredLanguage ? storedScript!.language : language,
+        });
       }
     },
     [onChange, mode],
