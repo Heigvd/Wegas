@@ -91,7 +91,6 @@ export function Script({
   const i18nValues = useInternalTranslate(editorTabsTranslations);
 
   const { mode, label, description } = view;
-  const splitter = isScriptCondition(mode) ? operator : ';';
 
   function getCurrentOrDefaultOperator(currentValue: string): Operator {
     return currentValue && currentValue.indexOf(operators[1]) !== -1 ? operators[1]: operators[0];
@@ -127,7 +126,8 @@ export function Script({
   );
 
   const onStatementsChange = React.useCallback(
-    (statements: string[]) => {
+    (statements: string[], op: Operator = operator) => {
+      const splitter = isScriptCondition(mode) ? op : ';';
       const newValue =
         statements.map(removeFinalSemicolon).join(splitter + '\n') + ';';
       try {
@@ -141,7 +141,23 @@ export function Script({
         setError([handleError(e)]);
       }
     },
-    [mode, onCodeChange, splitter],
+    [mode, onCodeChange, operator],
+  );
+
+  /**
+   * Regenerate the code only when the user actually picks another operator.
+   * Never do it on mount (e.g. in an effect): rebuilding the code from the
+   * parsed statements drops trailing newlines, comments and spacing, which
+   * would emit a spurious onChange and mark the form dirty.
+   */
+  const onSelectOperator = React.useCallback(
+    (op: Operator) => {
+      setOperator(op);
+      if (op !== operator && !srcMode && (error == null || error.length === 0)) {
+        onStatementsChange(statements, op);
+      }
+    },
+    [operator, srcMode, error, statements, onStatementsChange],
   );
 
   React.useEffect(() => {
@@ -190,18 +206,6 @@ export function Script({
     }
   }, [mode, value]);
 
-  React.useEffect(() => {
-    if (!error && !srcMode) {
-      // TODO : Something could be done when in src mode
-      if (statements !== null) {
-        onStatementsChange(statements);
-      }
-      else {
-        setSrcMode(true);
-      }
-    }
-  }, [operator, error, srcMode]);
-
   return (
     <CommonViewContainer view={view} errorMessage={error}>
       <Labeled label={label} description={description}>
@@ -228,7 +232,7 @@ export function Script({
                   <DropMenu
                     label={operator}
                     items={operators.map(o => ({ label: o, value: o }))}
-                    onSelect={({ label }) => setOperator(label)}
+                    onSelect={({ label }) => onSelectOperator(label)}
                     buttonClassName={secondaryButtonStyle}
                   />
                 )}

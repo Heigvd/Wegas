@@ -17,6 +17,7 @@ import {
 } from '../css/classes';
 import { saveEditor } from '../store/editionThunks';
 import {
+  discardUnsavedChanges,
   editionHighlight,
   isEditingVariable,
   selectEdition,
@@ -507,6 +508,12 @@ export function useOnEditionChangesModal(
             }
           }}
           onDeleteChanges={() => {
+            // Drop the pending changes: re-opening another part of the
+            // same entity (e.g. another FSM state/transition) keeps newEntity,
+            // which would make every following selection look unsaved.
+            if (scopedDispatch != null) {
+              scopedDispatch(discardUnsavedChanges());
+            }
             onClickAction(e);
           }}
           onShowChanges={() => {
