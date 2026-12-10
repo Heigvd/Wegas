@@ -17,6 +17,7 @@
 import { configureStore } from '@reduxjs/toolkit';
 import editionReducer, {
   closeEditor,
+  discardUnsavedChanges,
   initialEditionState,
   editionChanges,
   fsmEdit,
@@ -92,6 +93,31 @@ describe('edition slice', () => {
 
     store.dispatch(variableEdit({ entity: { '@class': 'X', id: 43 } as never }));
     expect(store.getState().edition.current!.newEntity).toBeUndefined();
+  });
+
+  it('drops FSM pending changes once discarded, even when re-opening the same FSM', () => {
+    // "Don't save" in the edition modal: without the discard, newEntity would
+    // survive the switch to another state/transition of the same FSM and every
+    // following selection would prompt "The changes will be lost".
+    const store = makeStore();
+    const entity = { '@class': 'FSMDescriptor', id: 7 } as never;
+    store.dispatch(
+      fsmEdit({ entity, path: ['states', '6', 'transitions', '0'] }),
+    );
+    store.dispatch(editionChanges({ newEntity: { id: 7 } as never }));
+
+    store.dispatch(fsmEdit({ entity, path: ['states', '5'] }));
+    expect(store.getState().edition.current!.newEntity).toEqual({ id: 7 });
+
+    store.dispatch(discardUnsavedChanges());
+    store.dispatch(
+      fsmEdit({ entity, path: ['states', '5', 'transitions', '0'] }),
+    );
+    expect(store.getState().edition.current).toMatchObject({
+      type: 'VariableFSM',
+      path: ['states', '5', 'transitions', '0'],
+      newEntity: undefined,
+    });
   });
 
   it('ignores instance actions on a non-variable edition', () => {
