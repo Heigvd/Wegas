@@ -17,7 +17,10 @@ import { TempScriptEditor } from '../../ScriptEditors/TempScriptEditor';
 import { CommonView, CommonViewContainer } from '../commonView';
 import { Labeled, LabeledView } from '../labeled';
 import { parseCodeIntoExpressions } from './Expressions/astManagement';
-import { removeFinalSemicolon } from './Expressions/expressionEditorHelpers';
+import {
+  parseCode,
+  removeFinalSemicolon,
+} from './Expressions/expressionEditorHelpers';
 import { WyswygScriptEditor } from './WyswygScriptEditor';
 import { dispatch } from '../../../../store/store';
 
@@ -64,6 +67,45 @@ export function returnTypes(mode?: ScriptMode): string[] | undefined {
   return mode === 'GET_CLIENT' ? ['boolean'] : undefined;
 }
 
+function getContent(value: string | IScript | undefined): string {
+  return value == null ? '' : typeof value === 'string' ? value : value.content;
+}
+
+function getCurrentOrDefaultOperator(code: string): Operator {
+  return code && code.indexOf(operators[1]) !== -1 ? operators[1] : operators[0];
+}
+
+function isSingleOperatorUsed(code: string) {
+  return (
+    (code && code.indexOf(operators[0]) === -1) ||
+    code.indexOf(operators[1]) === -1
+  );
+}
+
+/**
+ * True when the code can't be shown in the WYSIWYG editor. Runs the same
+ * (pure) checks the Script effects and each ExpressionEditor would run, so
+ * such code opens directly in source mode instead of rendering WYSIWYG first
+ * and falling back.
+ * Not covered: unknown methods / argument type mismatches, which need the
+ * variable list and schema (ExpressionEditor still falls back for those).
+ */
+function needsSourceMode(code: string, mode?: ScriptMode): boolean {
+  if (code === '') {
+    return false;
+  }
+  if (!isSingleOperatorUsed(code)) {
+    return true;
+  }
+  try {
+    return parseCodeIntoExpressions(code, mode).some(
+      statement => typeof parseCode(statement, mode) === 'string',
+    );
+  } catch (e) {
+    return true;
+  }
+}
+
 export interface ScriptView {
   mode: ScriptMode;
 }
@@ -83,20 +125,20 @@ export function Script({
   onChange,
 }: ScriptProps) {
   const [error, setError] = React.useState(errorMessage);
-  const [srcMode, setSrcMode] = React.useState(false);
-  const script = React.useRef('');
+  // decide upfront: no WYSIWYG render-then-fallback for non-WYSIWYG code
+  const [srcMode, setSrcMode] = React.useState(() =>
+    needsSourceMode(getContent(value), view.mode),
+  );
+  // initialised with the content: TempScriptEditor reads it once, when it
+  // mounts, which can now be on the first render
+  const script = React.useRef(getContent(value));
   const [statements, setStatements] = React.useState<string[]>([]);
-  const [operator, setOperator] = React.useState<Operator>(operators[0]);
+  const [operator, setOperator] = React.useState<Operator>(() =>
+    getCurrentOrDefaultOperator(script.current),
+  );
   const i18nValues = useInternalTranslate(editorTabsTranslations);
 
   const { mode, label, description } = view;
-
-  function getCurrentOrDefaultOperator(currentValue: string): Operator {
-    return currentValue && currentValue.indexOf(operators[1]) !== -1 ? operators[1]: operators[0];
-  }
-  function isSingleOperatorUsed(newValue: string) {
-    return newValue && newValue.indexOf(operators[0]) === -1 || newValue.indexOf(operators[1]) === -1;
-  }
 
   const testScript = React.useCallback(
     (value: string | IScript) => {
@@ -189,8 +231,7 @@ export function Script({
   }, [error]);
 
   React.useEffect(() => {
-    const newValue =
-      value == null ? '' : typeof value === 'string' ? value : value.content;
+    const newValue = getContent(value);
     if (script.current !== newValue) {
       script.current = newValue;
       setOperator(getCurrentOrDefaultOperator(script.current));
@@ -199,8 +240,7 @@ export function Script({
 
   React.useEffect(() => {
     try {
-      const newValue =
-        value == null ? '' : typeof value === 'string' ? value : value.content;
+      const newValue = getContent(value);
       if (newValue === '') {
         setStatements([]);
       } else {
