@@ -158,12 +158,9 @@ export function Script({
   onChange,
 }: ScriptProps) {
   const [error, setError] = React.useState(errorMessage);
-  // decide upfront: no WYSIWYG render-then-fallback for non-WYSIWYG code
   const [srcMode, setSrcMode] = React.useState(() =>
     needsSourceMode(getContent(value), view.mode),
   );
-  // initialised with the content: TempScriptEditor reads it once, when it
-  // mounts, which can now be on the first render
   const script = React.useRef(getContent(value));
   const [statements, setStatements] = React.useState<string[]>([]);
   const [operator, setOperator] = React.useState<Operator>(() =>
@@ -237,12 +234,7 @@ export function Script({
     [mode, onCodeChange, operator],
   );
 
-  /**
-   * Regenerate the code only when the user actually picks another operator.
-   * Never do it on mount (e.g. in an effect): rebuilding the code from the
-   * parsed statements drops trailing newlines, comments and spacing, which
-   * would emit a spurious onChange and mark the form dirty.
-   */
+  //Regenerate the code only when the user actually picks another operator
   const onSelectOperator = React.useCallback(
     (op: Operator) => {
       setOperator(op);
