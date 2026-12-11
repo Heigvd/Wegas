@@ -791,6 +791,21 @@ function variableIsList(
   );
 }
 
+/**
+ * Global "expand all" / "collapse all" command.
+ * Each new command gets a new version, so that nodes react even if the same
+ * command is issued twice in a row (after manual toggles in between).
+ */
+interface ExpandCommand {
+  version: number;
+  expanded: boolean;
+}
+
+const expandCommandCTX = React.createContext<ExpandCommand>({
+  version: 0,
+  expanded: false,
+});
+
 interface LanguagesVisitorProps {
   itemId: number | undefined;
   parentIds: number[];
@@ -831,8 +846,28 @@ function LanguagesVisitor({
     }
   }, [editing]);
 
-  const [show, setShow] = React.useState(false);
-  const open = show || (itemId && parentIds.includes(itemId));
+  const expandCommand = React.useContext(expandCommandCTX);
+  const isParentOfEdited = itemId != null && parentIds.includes(itemId);
+
+  // Nodes mounted after an "expand all" command must start open too
+  const [show, setShow] = React.useState(
+    () =>
+      isParentOfEdited ||
+      (expandCommand.version > 0 && expandCommand.expanded),
+  );
+
+  React.useEffect(() => {
+    if (expandCommand.version > 0) {
+      setShow(expandCommand.expanded);
+    }
+  }, [expandCommand]);
+
+  // Reveal the variable being edited, while still allowing the user to collapse its parents
+  React.useEffect(() => {
+    if (isParentOfEdited) {
+      setShow(true);
+    }
+  }, [isParentOfEdited]);
 
   if (item == null) {
     return null;
@@ -859,7 +894,7 @@ function LanguagesVisitor({
         {editorLabel(item)}
         {variableIsList(item) && (
           <IconButton
-            icon={open ? 'caret-down' : 'caret-right'}
+            icon={show ? 'caret-down' : 'caret-right'}
             onClick={() => setShow(os => !os)}
           />
         )}
@@ -870,7 +905,7 @@ function LanguagesVisitor({
         showOptions={showOptions}
         depth={depth}
       />
-      {open &&
+      {show &&
         variableIsList(item) &&
         item.itemsIds.map(childrenId => (
           <LanguagesVisitor
@@ -1090,6 +1125,14 @@ export function TranslationEditor() {
     React.useState<EditedTranslations>({});
   const [languageAction, setLanguageAction] = React.useState<LanguageAction>();
   const [showOptions, setShowOptions] = React.useState(false);
+  const [expandCommand, setExpandCommand] = React.useState<ExpandCommand>({
+    version: 0,
+    expanded: false,
+  });
+
+  const expandOrCollapseAll = React.useCallback((expanded: boolean) => {
+    setExpandCommand(ec => ({ version: ec.version + 1, expanded }));
+  }, []);
 
   const parentId = useAppSelector(parentIdSelector);
 
@@ -1204,6 +1247,28 @@ export function TranslationEditor() {
               />
               {showOptions ? i18nValues.hideOptions : i18nValues.showOptions}
             </Button>
+            <Button
+              onClick={() => expandOrCollapseAll(true)}
+              className={cx(
+                css({ fontSize: '13px' }),
+                secondaryButtonStyle,
+                defaultMarginLeft,
+              )}
+            >
+              <IconComp icon="caret-down" className={componentMarginRight} />
+              {i18nValues.expandAll}
+            </Button>
+            <Button
+              onClick={() => expandOrCollapseAll(false)}
+              className={cx(
+                css({ fontSize: '13px' }),
+                secondaryButtonStyle,
+                defaultMarginLeft,
+              )}
+            >
+              <IconComp icon="caret-right" className={componentMarginRight} />
+              {i18nValues.collapseAll}
+            </Button>
           </div>
           <div
             className={cx(
@@ -1284,15 +1349,17 @@ export function TranslationEditor() {
               mediumPadding_sides,
             )}
           >
-            {root.itemsIds.map(itemId => (
-              <LanguagesVisitor
-                key={itemId}
-                itemId={itemId}
-                parentIds={parentIds}
-                selectedLanguages={selectedLanguages}
-                showOptions={showOptions}
-              />
-            ))}
+            <expandCommandCTX.Provider value={expandCommand}>
+              {root.itemsIds.map(itemId => (
+                <LanguagesVisitor
+                  key={itemId}
+                  itemId={itemId}
+                  parentIds={parentIds}
+                  selectedLanguages={selectedLanguages}
+                  showOptions={showOptions}
+                />
+              ))}
+            </expandCommandCTX.Provider>
             {languageAction && (
               <OkCancelModal
                 onOk={() => {
