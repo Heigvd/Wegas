@@ -71,10 +71,43 @@ function getContent(value: string | IScript | undefined): string {
   return value == null ? '' : typeof value === 'string' ? value : value.content;
 }
 
-function getCurrentOrDefaultOperator(code: string): Operator {
-  return code && code.indexOf(operators[1]) !== -1 ? operators[1] : operators[0];
+/**
+ * The && / || joining the top-level conditions, read from the AST (not a text
+ * search, which strings or comments would fool). Undefined when the code has
+ * no such operator (single condition) or doesn't parse.
+ */
+function getConditionOperator(
+  code: string,
+  mode?: ScriptMode,
+): Operator | undefined {
+  try {
+    const statement = parse(code, {
+      sourceType: isClientMode(mode) ? 'module' : 'script',
+    }).program.body[0];
+    if (
+      statement?.type === 'ExpressionStatement' &&
+      statement.expression.type === 'LogicalExpression'
+    ) {
+      const operator = statement.expression.operator;
+      if (operator === operators[0] || operator === operators[1]) {
+        return operator;
+      }
+    }
+  } catch (e) {
+    // unparsable code: no operator
+  }
+  return undefined;
 }
 
+function getCurrentOrDefaultOperator(code: string, mode?: ScriptMode): Operator {
+  return getConditionOperator(code, mode) ?? operators[0];
+}
+
+/**
+ * Text-based on purpose: a conservative guard that sends any code mentioning
+ * both && and || (even nested in parentheses) to source mode, since the
+ * WYSIWYG split would flatten nested conditions.
+ */
 function isSingleOperatorUsed(code: string) {
   return (
     (code && code.indexOf(operators[0]) === -1) ||
@@ -134,7 +167,7 @@ export function Script({
   const script = React.useRef(getContent(value));
   const [statements, setStatements] = React.useState<string[]>([]);
   const [operator, setOperator] = React.useState<Operator>(() =>
-    getCurrentOrDefaultOperator(script.current),
+    getCurrentOrDefaultOperator(script.current, view.mode),
   );
   const i18nValues = useInternalTranslate(editorTabsTranslations);
 
@@ -234,9 +267,9 @@ export function Script({
     const newValue = getContent(value);
     if (script.current !== newValue) {
       script.current = newValue;
-      setOperator(getCurrentOrDefaultOperator(script.current));
+      setOperator(getCurrentOrDefaultOperator(script.current, mode));
     }
-  }, [value]);
+  }, [value, mode]);
 
   React.useEffect(() => {
     try {
@@ -253,6 +286,15 @@ export function Script({
               return newStatements;
             }
           });
+          // Keep the operator in sync with the code, including edits typed in
+          // source mode (the [value] effect skips those). Without an operator
+          // in the code (single statement), keep the user's choice.
+          const codeOperator = isScriptCondition(mode)
+            ? getConditionOperator(newValue, mode)
+            : undefined;
+          if (codeOperator != null) {
+            setOperator(codeOperator);
+          }
           setError(undefined);
         }
         else {
@@ -274,7 +316,12 @@ export function Script({
                 <div className={grow}>{labelNode}</div>
                 <IconButton
                   icon="code"
-                  disabled={error != null}
+                  disabled={
+                    error != null ||
+                    // WYSIWYG can't represent mixed && / ||: its statements
+                    // would be stale and rebuild (corrupt) the code
+                    (srcMode && !isSingleOperatorUsed(getContent(value)))
+                  }
                   tooltip={i18nValues.variableProperties.toggleCoding}
                   pressed={error !== undefined}
                   onClick={() => setSrcMode(sm => !sm)}
