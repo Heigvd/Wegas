@@ -267,12 +267,27 @@ function serieSolidColor(item: TooltipItem<'scatter'>): string {
   return TOOLTIP_FALLBACK_COLOR;
 }
 
-function formatY(item: TooltipItem<'scatter'>): string {
-  const y = item.parsed.y;
-  if (y == null) {
+function formatValue(
+  item: TooltipItem<'scatter'>,
+  axis: 'x' | 'y',
+): string {
+  const value = item.parsed[axis];
+  if (value == null) {
     return '';
   }
-  return item.chart.scales.y?.getLabelForValue(y) ?? String(y);
+  return item.chart.scales[axis]?.getLabelForValue(value) ?? String(value);
+}
+
+/**
+ * Tooltip label of a serie: "name: y", or "name: (x ; y)" when the x value is shown.
+ * ";" separator: values are locale formatted, so "," may be a decimal separator
+ */
+function tooltipLabel(showX: boolean) {
+  return (item: TooltipItem<'scatter'>): string => {
+    const y = formatValue(item, 'y');
+    const value = showX ? `(${formatValue(item, 'x')} ; ${y})` : y;
+    return `${item.dataset.label ?? ''}: ${value}`;
+  };
 }
 
 /**
@@ -298,8 +313,7 @@ const TOOLTIP = {
   boxPadding: 5.5,
   callbacks: {
     title: () => '',
-    label: (item: TooltipItem<'scatter'>) =>
-      `${item.dataset.label ?? ''}: ${formatY(item)}`,
+    label: tooltipLabel(false),
     labelColor: (item: TooltipItem<'scatter'>) => {
       const color = serieSolidColor(item);
       return {
@@ -387,6 +401,7 @@ export interface PlayerScatterChartProps extends WegasComponentProps {
   showLine: boolean;
   chartStyle?: ChartStyle;
   highlightFromLegend?: boolean;
+  tooltipShowX?: boolean;
   allowZoom: boolean;
   responsive: boolean;
   allowDoubleClick: boolean;
@@ -403,6 +418,7 @@ function PlayerScatterChart({
   showLine,
   chartStyle,
   highlightFromLegend,
+  tooltipShowX,
   allowZoom,
   responsive,
   series,
@@ -552,7 +568,9 @@ function PlayerScatterChart({
           : {}),
       },
       legendGradient: { series: legendGradients },
-      tooltip: TOOLTIP,
+      tooltip: tooltipShowX
+        ? merge({}, TOOLTIP, { callbacks: { label: tooltipLabel(true) } })
+        : TOOLTIP,
     },
     // user scales take precedence over the style preset
     scales: modern ? merge({}, MODERN_SCALES, scales) : scales,
@@ -782,6 +800,10 @@ registerComponent(
       }),
       highlightFromLegend: schemaProps.boolean({
         label: 'Highlight serie from legend',
+        value: false,
+      }),
+      tooltipShowX: schemaProps.boolean({
+        label: 'Show X value in tooltip',
         value: false,
       }),
       chartStyle: schemaProps.select({
