@@ -1,4 +1,5 @@
 import { css, cx } from '@emotion/css';
+import { isEqual } from 'lodash-es';
 import * as React from 'react';
 import { IVariableInstance } from 'wegas-ts-api';
 import { VariableInstanceAPI } from '../../../API/variableInstance.api';
@@ -167,7 +168,10 @@ export function InstanceProperties({
                     )}
                     onClick={e => {
                       onEditionChanges(i.id!, e, () => {
-                        scopedDispatch(instanceEdit({ instance: i }));
+                        // just selected: nothing to save yet
+                        scopedDispatch(
+                          instanceEdit({ instance: i, saved: true }),
+                        );
                       });
                     }}
                   >
@@ -200,9 +204,13 @@ export function InstanceProperties({
             error={parseEventFromIndex(events)}
             actions={actions}
             onChange={newEntity => {
-              instanceEdit({
-                instance: newEntity as IVariableInstance,
-              });
+              scopedDispatch(
+                instanceEdit({
+                  instance: newEntity as IVariableInstance,
+                  // if same as before => hide save button
+                  saved: isEqual(newEntity, instance),
+                }),
+              );
             }}
             highlight={highlight}
             localDispatch={scopedDispatch}

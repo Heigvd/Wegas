@@ -131,11 +131,21 @@ const editionSlice = createSlice({
         current.instanceEditing = action.payload.open ? {} : undefined;
       }
     },
-    instanceEdit(state, action: PayloadAction<{ instance?: IAbstractEntity }>) {
+    /**
+     * `saved` tells whether the instance has pending changes: false (default)
+     * for an edit from the form, true when an instance is merely selected.
+     */
+    instanceEdit(
+      state,
+      action: PayloadAction<{ instance?: IAbstractEntity; saved?: boolean }>,
+    ) {
       const current = state.current;
       if (action.payload.instance != null && isEditingVariable(current)) {
         current.instanceEditing = {
-          editedInstance: { instance: action.payload.instance, saved: false },
+          editedInstance: {
+            instance: action.payload.instance,
+            saved: action.payload.saved ?? false,
+          },
         };
       }
     },
