@@ -3,6 +3,7 @@ import { css, cx } from '@emotion/css';
 import { produce } from 'immer';
 import { isArray } from 'lodash-es';
 import * as React from 'react';
+import { IResult } from 'wegas-ts-api';
 import {
   IInScriptUpdate,
   ITranslationUpdate,
@@ -469,7 +470,7 @@ interface ExpressionViewProps
   > {
   expression: TranslatableExpression;
   fieldName: string;
-  parentDescriptor: IVariableDescriptor;
+  parentDescriptor: IAbstractEntity;
   indexOffset: number;
 }
 
@@ -531,6 +532,8 @@ function ExpressionView({
 interface ScriptViewProps extends Omit<TranslationViewItemProps, 'view'> {
   fieldName: string;
   value: IScript;
+  /** Entity owning the script (a descriptor or a Result). Defaults to the descriptor matching the script's parentId */
+  parent?: IAbstractEntity;
 }
 
 function ScriptView({
@@ -541,8 +544,9 @@ function ScriptView({
   depth,
   selectedLanguages,
   showOptions,
+  parent,
 }: ScriptViewProps) : JSX.Element {
-  const parentDescriptor = selectDescriptor(value.parentId!)!;
+  const parentDescriptor = parent ?? selectDescriptor(value.parentId!)!;
   const parentSchema = (getEditionConfig(parentDescriptor)) as {
     properties: { [key: string]: { view: { mode: ScriptMode } } };
   };
@@ -630,6 +634,8 @@ interface SharedTranslationViewProps {
 
 interface AsyncTranslationViewProps extends SharedTranslationViewProps {
   translations: Translations;
+  /** Entity owning the translations, needed to update translations inside its scripts */
+  parent?: IAbstractEntity;
 }
 
 function TranslationsView({
@@ -637,6 +643,7 @@ function TranslationsView({
   selectedLanguages,
   depth,
   showOptions,
+  parent,
 }: AsyncTranslationViewProps) {
   return (
     <>
@@ -658,6 +665,7 @@ function TranslationsView({
                   depth={index === 0 ? depth : undefined}
                   selectedLanguages={selectedLanguages}
                   showOptions={showOptions}
+                  parent={parent}
                 />
               ) : (
                 <TranslatableContentView
@@ -773,13 +781,83 @@ function TranslationView({
   }, [variable]);
 
   return variable ? (
-    <TranslationsView
-      depth={depth}
-      selectedLanguages={selectedLanguages}
-      showOptions={showOptions}
-      translations={translations}
-    />
+    <>
+      <TranslationsView
+        depth={depth}
+        selectedLanguages={selectedLanguages}
+        showOptions={showOptions}
+        translations={translations}
+        parent={variable}
+      />
+      {entityIs(variable, 'ChoiceDescriptor', true) &&
+        variable.results.map((result, index) => (
+          <ResultTranslationView
+            key={result.id ?? index}
+            result={result}
+            index={index}
+            showHeader={variable.results.length > 1}
+            selectedLanguages={selectedLanguages}
+            showOptions={showOptions}
+            depth={depth + 1}
+          />
+        ))}
+    </>
   ) : null;
+}
+
+interface ResultTranslationViewProps extends SharedTranslationViewProps {
+  result: IResult;
+  index: number;
+  /** When a choice has only one result, it's displayed as part of the choice: no header needed */
+  showHeader: boolean;
+}
+
+/**
+ * Translations of a choice's result (label, feedbacks and impacts),
+ * displayed right under the choice they belong to
+ */
+function ResultTranslationView({
+  result,
+  index,
+  showHeader,
+  selectedLanguages,
+  showOptions,
+  depth,
+}: ResultTranslationViewProps) {
+  const translations = React.useMemo(
+    () => getTranslatableProperties(result),
+    [result],
+  );
+
+  return (
+    <>
+      {showHeader && (
+        <div
+          className={cx(
+            flex,
+            flexRow,
+            itemCenter,
+            langaugeVisitorHeaderStyle,
+            rowSpanStyle(selectedLanguages.length),
+            depthMarginStyle(depth),
+          )}
+        >
+          <IconComp
+            icon={withDefault(getIcon(result), 'cog')}
+            className={css({ marginRight: '5px' })}
+          />
+          {editorLabel(result) || `Result ${index + 1}`}
+        </div>
+      )}
+      <TranslationsView
+        depth={depth}
+        selectedLanguages={selectedLanguages}
+        showOptions={showOptions}
+        translations={translations}
+        parent={result}
+      />
+    </>
+  );
 }
 
 function variableIsList(
