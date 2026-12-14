@@ -62,6 +62,7 @@ import {
   useDataSelector,
 } from '../../../store/hooks';
 import { wwarn } from '../../../Helper/wegaslog';
+import sanitize, { toFullUrl } from '../../../Helper/sanitize';
 import { commonTranslations } from '../../../i18n/common/common';
 import { useInternalTranslate } from '../../../i18n/internalTranslator';
 import { languagesTranslations } from '../../../i18n/languages/languages';
@@ -141,6 +142,97 @@ interface SharedItemViewProps {
   view: I18nViewType;
 }
 
+const htmlPreviewStyle = css({
+  minHeight: '2.5em',
+  padding: '5px 10px',
+  border: '1px solid ' + themeVar.colors.DisabledColor,
+  borderRadius: themeVar.dimensions.BorderRadius,
+  backgroundColor: themeVar.colors.BackgroundColor,
+  overflowWrap: 'anywhere',
+  '& img': {
+    maxWidth: '100%',
+  },
+});
+
+const htmlPreviewEditableStyle = css({
+  cursor: 'text',
+  '&:hover, &:focus': {
+    borderColor: themeVar.colors.PrimaryColor,
+    outline: 'none',
+  },
+});
+
+const htmlPreviewEmptyStyle = css({
+  fontStyle: 'italic',
+  color: themeVar.colors.DisabledColor,
+});
+
+interface HTMLPreviewProps {
+  value: string | null;
+  disabled: boolean;
+  emptyLabel: string;
+  onEdit: () => void;
+}
+
+/**
+ * Read-only rendering of an HTML translation, replaced by the editor on click
+ */
+const HTMLPreview = React.memo(function HTMLPreview({
+  value,
+  disabled,
+  emptyLabel,
+  onEdit,
+}: HTMLPreviewProps) {
+  const html = React.useMemo(
+    () => (value ? sanitize(toFullUrl(value)) : ''),
+    [value],
+  );
+
+  // Links in the content must not navigate away from the editor
+  // (unsaved modifications would be lost): a click on them opens the editor instead
+  const onClick = (e: React.MouseEvent) => {
+    if (e.target instanceof Element && e.target.closest('a') != null) {
+      e.preventDefault();
+    }
+    if (!disabled) {
+      onEdit();
+    }
+  };
+
+  const editProps = disabled
+    ? { onClick }
+    : {
+        role: 'button',
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onEdit();
+          }
+        },
+      };
+
+  return html ? (
+    <div
+      className={cx(htmlPreviewStyle, {
+        [htmlPreviewEditableStyle]: !disabled,
+      })}
+      dangerouslySetInnerHTML={{ __html: html }}
+      {...editProps}
+    />
+  ) : (
+    <div
+      className={cx(htmlPreviewStyle, htmlPreviewEmptyStyle, {
+        [htmlPreviewEditableStyle]: !disabled,
+      })}
+      {...editProps}
+    >
+      {emptyLabel}
+    </div>
+  );
+});
+
 interface TranslationItemViewProps extends SharedItemViewProps {
   value: string | null;
   upToDate: boolean;
@@ -176,6 +268,8 @@ function TranslationItemView({
   const i18nValues = useInternalTranslate(languagesTranslations);
   const translatableLanguages = useTranslatableLanguages();
   const languages = useGameModel().languages;
+  const [editing, setEditing] = React.useState(false);
+  const startEditing = React.useCallback(() => setEditing(true), []);
   const availableLanguagesForTranslation = getAvailableLanguagesForTranslation(
     language,
     languages,
@@ -224,23 +318,41 @@ function TranslationItemView({
             icon="undo"
             tooltip={i18nValues.undoModifications}
             disabled={disabledButtons || disabled}
-            onClick={onUndo}
+            onClick={() => {
+              setEditing(false);
+              onUndo();
+            }}
           />
           <Button
             icon="save"
             tooltip={i18nValues.saveModifications}
             disabled={disabledButtons || disabled}
-            onClick={onSave}
+            onClick={() => {
+              setEditing(false);
+              onSave();
+            }}
           />
         </div>
       </div>
       {view === 'i18nhtml' ? (
-        <HTMLEditor
-          value={value || ''}
-          onChange={onValueChange}
-          disabled={disabled}
-          toolbarLayout='full'
-        />
+        // Mounting a rich text editor is expensive: show a light preview until
+        // the user wants to edit. Keep the editor while there are unsaved changes.
+        editing || !disabledButtons ? (
+          <HTMLEditor
+            value={value || ''}
+            onChange={onValueChange}
+            disabled={disabled}
+            toolbarLayout="full"
+            autoFocus={editing}
+          />
+        ) : (
+          <HTMLPreview
+            value={value}
+            disabled={disabled}
+            emptyLabel={i18nValues.noTranslation}
+            onEdit={startEditing}
+          />
+        )
       ) : (
         <SimpleInput
           value={value || ''}
@@ -533,15 +645,35 @@ interface ScriptViewProps extends Omit<TranslationViewItemProps, 'view'> {
   value: IScript;
 }
 
-function ScriptView({
-  value,
-  fieldName,
-  label,
-  language,
-  depth,
-  selectedLanguages,
-  showOptions,
-}: ScriptViewProps) : JSX.Element {
+interface ParsedTranslatableScript {
+  parentDescriptor: IVariableDescriptor;
+  expressions: TranslatableExpression[];
+}
+
+/**
+ * Parsing a script (babel + schema generation) is expensive and the result
+ * is the same for every displayed language: cache it per script object.
+ * Script objects are replaced (not mutated) when the variable changes.
+ */
+const parsedScriptsCache = new WeakMap<
+  IScript,
+  Map<string, ParsedTranslatableScript>
+>();
+
+function parseTranslatableScript(
+  value: IScript,
+  fieldName: string,
+): ParsedTranslatableScript {
+  let byField = parsedScriptsCache.get(value);
+  if (byField == null) {
+    byField = new Map();
+    parsedScriptsCache.set(value, byField);
+  }
+  const cached = byField.get(fieldName);
+  if (cached != null) {
+    return cached;
+  }
+
   const parentDescriptor = selectDescriptor(value.parentId!)!;
   const parentSchema = (getEditionConfig(parentDescriptor)) as {
     properties: { [key: string]: { view: { mode: ScriptMode } } };
@@ -587,6 +719,25 @@ function ScriptView({
       offsetIndex += translatableEntries.length;
     }
   }
+
+  const result = { parentDescriptor, expressions };
+  byField.set(fieldName, result);
+  return result;
+}
+
+function ScriptView({
+  value,
+  fieldName,
+  label,
+  language,
+  depth,
+  selectedLanguages,
+  showOptions,
+}: ScriptViewProps) : JSX.Element {
+  const { parentDescriptor, expressions } = parseTranslatableScript(
+    value,
+    fieldName,
+  );
 
   return expressions.length > 0 ? (
     <div
@@ -762,15 +913,15 @@ function TranslationView({
   showOptions,
   depth,
 }: TranslationViewProps) {
-  const [translations, setTranslations] = React.useState<Translations>({});
   const variable = useAppSelector(
     s => s.variableDescriptors[variableId],
     deepEqual,
   );
 
-  React.useEffect(() => {
-    setTranslations (getTranslatableProperties(variable));
-  }, [variable]);
+  const translations = React.useMemo(
+    () => getTranslatableProperties(variable),
+    [variable],
+  );
 
   return variable ? (
     <TranslationsView
@@ -1185,7 +1336,7 @@ export function TranslationEditor() {
                 } else {
                   delete oet[translationObject.code].InScriptUpdate[
                     String(translationObject.index) +
-                      String(translationObject.index)
+                      String(translationObject.parentId)
                   ];
                 }
               } else {

@@ -42,6 +42,10 @@ export interface JoditEditorProps {
    * player => w/o the above
    */
   toolbarLayout: 'full' | 'player';
+  /**
+   * give the focus to the editor (cursor at the end) once created
+   */
+  autoFocus?: boolean;
 }
 
 const wysiwygStyle = css({
@@ -162,9 +166,13 @@ export default function JoditReactEditor({
   disabled,
   showFilePickerFunc,
   toolbarLayout,
+  autoFocus = false,
 }: JoditEditorProps){
 
   const { classes } = React.useContext(classesCTX);
+
+  // only relevant when the editor is created: later changes must not recreate it
+  const [initialAutoFocus] = React.useState(autoFocus);
 
   const configuration : DeepPartial<Config> = React.useMemo(() => {
     const btnConfigExtended = getButtonConfig(toolbarLayout, true);
@@ -196,6 +204,8 @@ export default function JoditReactEditor({
       readonly: readonly,
       disabled: disabled,
       placeholder: placeholder || '',
+      autofocus: initialAutoFocus,
+      cursorAfterAutofocus: 'end',
       showTooltip: false,
       toolbarAdaptive: true,
       toolbarButtonSize: 'small',
@@ -228,7 +238,7 @@ export default function JoditReactEditor({
 
     return config;
 
-  }, [disabled, readonly, showFilePickerFunc, placeholder, classes]);
+  }, [disabled, readonly, showFilePickerFunc, placeholder, classes, initialAutoFocus]);
 
 
   const onChangeCallback = React.useCallback(
@@ -242,10 +252,21 @@ export default function JoditReactEditor({
     [onChange],
   );
   // force resize on jodit editor when its size changes
+  // jodit-react calls editorRef each time it (re)creates the editor:
+  // only keep one observer alive, and release it on unmount
+  const resizeObserver = React.useRef<ResizeObserver>();
   const sizeChangeListener = React.useCallback((editor: Jodit) => {
-    const container = editor.container;
+    resizeObserver.current?.disconnect();
     const ro = new ResizeObserver(() => debouncedResize(editor));
-    ro.observe(container);
+    ro.observe(editor.container);
+    resizeObserver.current = ro;
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      resizeObserver.current?.disconnect();
+      resizeObserver.current = undefined;
+    };
   }, []);
 
   const debouncedResize = useDebounceFn((editor: Jodit) => {
