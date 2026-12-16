@@ -1,7 +1,7 @@
 import { css } from '@emotion/css';
 import { produce } from 'immer';
 import { Schema } from 'jsoninput';
-import { cloneDeep, get } from 'lodash-es';
+import { cloneDeep, get, isEqual } from 'lodash-es';
 import * as React from 'react';
 import { ReflexContainer, ReflexElement, ReflexSplitter } from 'react-reflex';
 import {
@@ -39,6 +39,7 @@ import { selectCustomSchemas } from '../../store/slices/scriptRegistry';
 import { EditingDispatch } from '../../store/localEdition';
 import { customStateEquals, useAppSelector } from '../../store/hooks';
 import {
+  discardUnsavedChanges,
   Edition,
   editionChanges,
   instanceEditor,
@@ -592,8 +593,12 @@ function VariableEditionPanel({
         actions={editionActions(editing, scopedDispatch)}
         entity={entity}
         onChange={newEntity => {
+          // same rule as the form's Save button: back to the stored value
+          // means nothing is pending anymore
           scopedDispatch(
-            editionChanges({ newEntity: newEntity as IAbstractEntity }),
+            isEqual(newEntity, entity)
+              ? discardUnsavedChanges()
+              : editionChanges({ newEntity: newEntity as IAbstractEntity }),
           );
         }}
         error={parseEventFromIndex(events)}

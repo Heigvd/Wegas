@@ -131,11 +131,21 @@ const editionSlice = createSlice({
         current.instanceEditing = action.payload.open ? {} : undefined;
       }
     },
-    instanceEdit(state, action: PayloadAction<{ instance?: IAbstractEntity }>) {
+    /**
+     * `saved` tells whether the instance has pending changes: false (default)
+     * for an edit from the form, true when an instance is merely selected.
+     */
+    instanceEdit(
+      state,
+      action: PayloadAction<{ instance?: IAbstractEntity; saved?: boolean }>,
+    ) {
       const current = state.current;
       if (action.payload.instance != null && isEditingVariable(current)) {
         current.instanceEditing = {
-          editedInstance: { instance: action.payload.instance, saved: false },
+          editedInstance: {
+            instance: action.payload.instance,
+            saved: action.payload.saved ?? false,
+          },
         };
       }
     },
@@ -216,6 +226,42 @@ const editionSlice = createSlice({
  * store/localEdition.ts), so thunks never need to know which scope they run in.
  */
 export const selectEdition = (state: RootState) => state.edition.current;
+
+/**
+ * What must be saved to keep the pending changes of an edition: the edited
+ * descriptor (`newEntity`) and/or the edited instance (not `saved`).
+ *
+ * A pending *default* instance is put into the descriptor rather than returned
+ * on its own: the server merges `defaultInstance` with the descriptor, so two
+ * separate saves would let the descriptor's stale copy overwrite the edit.
+ */
+export function getPendingChanges(edition: Edition | undefined): {
+  descriptor?: IAbstractEntity;
+  instance?: IAbstractEntity;
+} {
+  if (edition == null) {
+    return {};
+  }
+  const descriptor = edition.newEntity;
+  const editedInstance = isEditingVariable(edition)
+    ? edition.instanceEditing?.editedInstance
+    : undefined;
+  const instance =
+    editedInstance != null && !editedInstance.saved
+      ? editedInstance.instance
+      : undefined;
+
+  if (descriptor != null && instance != null) {
+    const defaultInstance = (descriptor as Partial<IVariableDescriptor>)
+      .defaultInstance;
+    if (defaultInstance != null && defaultInstance.id === instance.id) {
+      return {
+        descriptor: { ...descriptor, defaultInstance: instance } as IAbstractEntity,
+      };
+    }
+  }
+  return { descriptor, instance };
+}
 
 export const {
   variableEdit,
