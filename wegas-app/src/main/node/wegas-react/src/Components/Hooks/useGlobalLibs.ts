@@ -61,6 +61,9 @@ import overlayTypes from '!!raw-loader!../Maps/helpers/types/OverlayTypes.d.ts';
 import interactionTypes from '!!raw-loader!../Maps/helpers/types/OLInteractionTypes.d.ts';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
+import scatterTypes from '!!raw-loader!../PageComponents/Outputs/types/ScatterTypes.d.ts';
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore
 import entitiesSrc from '!!raw-loader!wegas-ts-api/typings/WegasEntities.d.ts';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
@@ -133,6 +136,7 @@ const clientLibs: MonacoDefinitionsLibrary[] = [
   { content: layerSourceTypes, name: 'layerSourceTypes.d' },
   { content: overlayTypes, name: 'overlayTypes.d' },
   { content: interactionTypes, name: 'olInteractionTypes.d' },
+  { content: scatterTypes, name: 'scatterTypes.d' },
 ];
 
 const serverLibs: MonacoDefinitionsLibrary[] = [
