@@ -36,6 +36,10 @@ export interface HTMLEditorProps extends ClassStyleId, DisabledReadonly {
    * display a custom toolbar
    */
   toolbarLayout: 'full' | 'player';
+  /**
+   * give the focus to the editor once created
+   */
+  autoFocus?: boolean;
 }
 
 export default function HTMLEditor({
@@ -48,6 +52,7 @@ export default function HTMLEditor({
   disabled,
   readOnly,
   toolbarLayout: toolbarLayout,
+  autoFocus,
 }: HTMLEditorProps) {
   const [showFileBrowsing, setShowFileBrowsing] = React.useState(false);
 
@@ -83,6 +88,7 @@ export default function HTMLEditor({
         disabled={disabled ?? false}
         readonly={readOnly ?? false}
         toolbarLayout={toolbarLayout}
+        autoFocus={autoFocus}
         showFilePickerFunc={showFilePicker}
       />
       {showFileBrowsing && (

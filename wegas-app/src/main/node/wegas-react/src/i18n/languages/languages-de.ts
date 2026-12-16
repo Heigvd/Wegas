@@ -27,4 +27,6 @@ export const languagesTranslationsDE: LanguagesTranslations = {
   saveModifications: 'Änderungen speichern',
   hideOptions: 'Optionen ausblenden',
   showOptions: 'Optionen anzeigen',
+  expandAll: 'Alle aufklappen',
+  collapseAll: 'Alle zuklappen',
 };

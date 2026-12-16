@@ -21,4 +21,6 @@ export interface LanguagesTranslations {
   saveModifications: string;
   hideOptions: string;
   showOptions: string;
+  expandAll: string;
+  collapseAll: string;
 }
