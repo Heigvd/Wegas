@@ -104,15 +104,55 @@ function getCurrentOrDefaultOperator(code: string, mode?: ScriptMode): Operator 
 }
 
 /**
- * Text-based on purpose: a conservative guard that sends any code mentioning
- * both && and || (even nested in parentheses) to source mode, since the
- * WYSIWYG split would flatten nested conditions.
+ * True when the WYSIWYG can split a condition into statements and join them
+ * back without changing its meaning: a single expression whose conditions are
+ * all joined by the same && or || operator, with none nested. Always true for
+ * non-condition modes, which are split on ';'.
  */
-function isSingleOperatorUsed(code: string) {
-  return (
-    (code && code.indexOf(operators[0]) === -1) ||
-    code.indexOf(operators[1]) === -1
-  );
+function canSplitLosslessly(code: string, mode?: ScriptMode): boolean {
+  if (code === '' || !isScriptCondition(mode)) {
+    return true;
+  }
+  let body;
+  try {
+    body = parse(code, {
+      sourceType: isClientMode(mode) ? 'module' : 'script',
+    }).program.body;
+  } catch (e) {
+    return false;
+  }
+  const [first, ...rest] = body;
+  if (first == null) {
+    return true; // only comments
+  }
+  if (
+    first.type !== 'ExpressionStatement' ||
+    !rest.every(statement => statement.type === 'EmptyStatement')
+  ) {
+    // if "rest" contains other statements, display in code view
+    return false;
+  }
+  let expression = first.expression;
+  if (expression.type !== 'LogicalExpression') {
+    return true; // a single condition
+  }
+  const operator = expression.operator;
+  // ?? is split like && / || but would be joined back with one of them
+  if (operator !== operators[0] && operator !== operators[1]) {
+    return false;
+  }
+  // "a && b && c" parses as ((a && b) && c): walk down the left side, where
+  // each right side is one condition
+  while (expression.type === 'LogicalExpression') {
+    if (
+      expression.operator !== operator ||
+      expression.right.type === 'LogicalExpression'
+    ) {
+      return false;
+    }
+    expression = expression.left;
+  }
+  return true;
 }
 
 /**
@@ -127,7 +167,7 @@ function needsSourceMode(code: string, mode?: ScriptMode): boolean {
   if (code === '') {
     return false;
   }
-  if (!isSingleOperatorUsed(code)) {
+  if (!canSplitLosslessly(code, mode)) {
     return true;
   }
   try {
@@ -267,7 +307,7 @@ export function Script({
         setStatements([]);
       } else {
         const newStatements = parseCodeIntoExpressions(newValue, mode);
-        if(isSingleOperatorUsed(newValue)) {
+        if (canSplitLosslessly(newValue, mode)) {
           setStatements(oldStatements => {
             if (isEqual(oldStatements, newStatements)) {
               return oldStatements;
@@ -307,9 +347,9 @@ export function Script({
                   icon="code"
                   disabled={
                     error != null ||
-                    // WYSIWYG can't represent mixed && / ||: its statements
+                    // WYSIWYG can't represent this code: its statements
                     // would be stale and rebuild (corrupt) the code
-                    (srcMode && !isSingleOperatorUsed(getContent(value)))
+                    (srcMode && !canSplitLosslessly(getContent(value), mode))
                   }
                   tooltip={i18nValues.variableProperties.toggleCoding}
                   pressed={error !== undefined}
