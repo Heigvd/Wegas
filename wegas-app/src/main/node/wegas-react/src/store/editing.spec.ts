@@ -21,6 +21,7 @@ import editionReducer, {
   initialEditionState,
   editionChanges,
   fsmEdit,
+  getPendingChanges,
   instanceEdit,
   instanceEditor,
   instanceSave,
@@ -144,6 +145,52 @@ describe('edition slice', () => {
     store.dispatch(instanceSave());
     expect(store.getState().edition.current).toMatchObject({
       instanceEditing: { editedInstance: { saved: true } },
+    });
+  });
+
+  it('lists the pending descriptor and instance changes to save', () => {
+    const store = makeStore();
+    const pending = () => getPendingChanges(store.getState().edition.current);
+    store.dispatch(
+      variableEdit({
+        entity: {
+          '@class': 'NumberDescriptor',
+          id: 3,
+          defaultInstance: { id: 30 },
+        } as never,
+      }),
+    );
+    store.dispatch(instanceEditor({ open: true }));
+    expect(pending()).toEqual({ descriptor: undefined, instance: undefined });
+
+    // a selected instance has nothing to save
+    store.dispatch(instanceEdit({ instance: { id: 31 } as never, saved: true }));
+    expect(pending().instance).toBeUndefined();
+
+    // only an instance edited
+    store.dispatch(instanceEdit({ instance: { id: 31, value: 1 } as never }));
+    expect(pending()).toEqual({
+      descriptor: undefined,
+      instance: { id: 31, value: 1 },
+    });
+
+    // descriptor and a player instance edited: two independent saves
+    const newEntity = {
+      '@class': 'NumberDescriptor',
+      id: 3,
+      label: 'x',
+      defaultInstance: { id: 30 },
+    };
+    store.dispatch(editionChanges({ newEntity: newEntity as never }));
+    expect(pending()).toEqual({
+      descriptor: newEntity,
+      instance: { id: 31, value: 1 },
+    });
+
+    // descriptor and its default instance edited: one save, instance merged in
+    store.dispatch(instanceEdit({ instance: { id: 30, value: 2 } as never }));
+    expect(pending()).toEqual({
+      descriptor: { ...newEntity, defaultInstance: { id: 30, value: 2 } },
     });
   });
 

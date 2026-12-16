@@ -2,6 +2,7 @@ import { css, cx } from '@emotion/css';
 import { get } from 'lodash-es';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { IVariableInstance } from 'wegas-ts-api';
 import {
   componentMarginLeft,
   contentCenter,
@@ -19,9 +20,11 @@ import { saveEditor } from '../store/editionThunks';
 import {
   discardUnsavedChanges,
   editionHighlight,
+  getPendingChanges,
   isEditingVariable,
   selectEdition,
 } from '../store/slices/edition';
+import { updateInstance } from '../store/slices/variableInstances';
 import { store, dispatch } from '../store/store';
 import { focusTab } from '../Editor/Components/LinearTabLayout/LinearLayout';
 import { CTreeProps } from '../Editor/Components/Variable/CTree';
@@ -498,14 +501,22 @@ export function useOnEditionChangesModal(
       showModal(
         <EditionModal
           onSaveChanges={() => {
-            if (
-              state != null &&
-              state?.newEntity != null &&
-              scopedDispatch != null
-            ) {
-              scopedDispatch(saveEditor(state?.newEntity));
-              onClickAction(e);
+            if (scopedDispatch == null) {
+              return;
             }
+            // pending instance edits are saved too (used to be ignored: with
+            // only an instance edited, Save did nothing and blocked the click)
+            const { descriptor, instance } = getPendingChanges(state);
+            if (descriptor == null && instance == null) {
+              return;
+            }
+            if (descriptor != null) {
+              scopedDispatch(saveEditor(descriptor));
+            }
+            if (instance != null) {
+              scopedDispatch(updateInstance(instance as IVariableInstance));
+            }
+            onClickAction(e);
           }}
           onDeleteChanges={() => {
             // Drop the pending changes: re-opening another part of the
