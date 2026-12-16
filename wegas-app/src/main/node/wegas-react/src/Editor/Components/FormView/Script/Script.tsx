@@ -187,9 +187,6 @@ export function Script({
   // The stored script carries more than content/language (e.g. parentId,
   // parentType): keep a ref, so that typing the original code back gives an
   // object equal to the stored one and avoids a dirty form.
-  // Kept in a ref so onCodeChange stays stable: TempScriptEditor subscribes a
-  // new Monaco listener (never disposed) each time its onChange changes.
-  // ==> See PMG-257-listener-leak PR
   const storedScriptRef = React.useRef<IScript>();
   storedScriptRef.current =
     value != null && typeof value === 'object' ? value : undefined;
