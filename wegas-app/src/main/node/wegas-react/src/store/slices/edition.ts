@@ -81,6 +81,22 @@ export function isEditingVariable(
   );
 }
 
+/**
+ * Whether two content descriptors are the same file (same absolute path).
+ * Not using API/files.api's generateAbsolutePath: it would import the store.
+ */
+export function isSameFile(
+  a: Pick<IAbstractContentDescriptor, 'path' | 'name'> | undefined,
+  b: Pick<IAbstractContentDescriptor, 'path' | 'name'> | undefined,
+): boolean {
+  return (
+    a != null &&
+    b != null &&
+    a.name === b.name &&
+    a.path.replace(/\/$/, '') === b.path.replace(/\/$/, '')
+  );
+}
+
 /* ------------------------------------------------------------------------- *
  * Slice
  * ------------------------------------------------------------------------- */
@@ -178,10 +194,16 @@ const editionSlice = createSlice({
         cb?: (newEntity: IAbstractContentDescriptor) => void;
       }>,
     ) {
+      const previous = state.current;
       state.current = {
         type: 'File',
         ...action.payload,
-        newEntity: undefined,
+        // keep pending changes only when the same file is re-opened
+        newEntity:
+          previous?.type === 'File' &&
+          isSameFile(previous.entity, action.payload.entity)
+            ? previous.newEntity
+            : undefined,
       };
     },
     variableCreate(
@@ -203,9 +225,8 @@ const editionSlice = createSlice({
       };
     },
     discardUnsavedChanges(state) {
-      const current = state.current;
-      if (isEditingVariable(current)) {
-        current.newEntity = undefined;
+      if (state.current != null) {
+        state.current.newEntity = undefined;
       }
     },
     closeEditor(state) {

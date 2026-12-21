@@ -29,6 +29,7 @@ import {
   discardUnsavedChanges,
   fileEdit,
   fsmEdit,
+  isSameFile,
   selectEdition,
   variableCreate,
   VariableCreateEdition,
@@ -201,11 +202,18 @@ export function saveEditor(
       case 'File':
         return FileAPI.updateMetadata(value as IAbstractContentDescriptor)
           .then((res: IAbstractContentDescriptor) => {
-            if (selectUpdatedEntity) {
-              // the scope that opened the file re-selects it: used to be
-              // hard-coded to the global editing store, so a file saved from
-              // a nested form re-selected in the main editor
-              scopedDispatch(editFile(res));
+            // the scope that opened the file re-selects it: used to be
+            // hard-coded to the global editing store, so a file saved from
+            // a nested form re-selected in the main editor.
+            // Only while that file is still edited: when saved from the
+            // edition modal, another entity has been opened in the meantime.
+            const current = selectEdition(getState());
+            if (
+              selectUpdatedEntity &&
+              current?.type === 'File' &&
+              isSameFile(current.entity, res)
+            ) {
+              scopedDispatch(editFile(res, editMode.cb));
             }
             editMode.cb && editMode.cb(res);
           })

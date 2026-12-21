@@ -20,8 +20,10 @@ import editionReducer, {
   discardUnsavedChanges,
   initialEditionState,
   editionChanges,
+  fileEdit,
   fsmEdit,
   getPendingChanges,
+  isSameFile,
   instanceEdit,
   instanceEditor,
   instanceSave,
@@ -192,6 +194,50 @@ describe('edition slice', () => {
     expect(pending()).toEqual({
       descriptor: { ...newEntity, defaultInstance: { id: 30, value: 2 } },
     });
+  });
+
+  it('keeps file pending changes on re-opening the same file only', () => {
+    const store = makeStore();
+    const file = { '@class': 'FileDescriptor', path: '/img', name: 'a.png' };
+    const pending = () => store.getState().edition.current!.newEntity;
+    store.dispatch(fileEdit({ entity: file as never }));
+    store.dispatch(
+      editionChanges({ newEntity: { ...file, note: 'x' } as never }),
+    );
+
+    store.dispatch(fileEdit({ entity: { ...file, path: '/img/' } as never }));
+    expect(pending()).toEqual({ ...file, note: 'x' });
+
+    store.dispatch(
+      fileEdit({ entity: { ...file, name: 'b.png' } as never }),
+    );
+    expect(pending()).toBeUndefined();
+  });
+
+  it('discards the pending changes of a file edition', () => {
+    // "Don't save" in the edition modal and going back to the stored value
+    // used to leave a file's pending changes untouched
+    const store = makeStore();
+    const file = { '@class': 'FileDescriptor', path: '/', name: 'a.png' };
+    store.dispatch(fileEdit({ entity: file as never }));
+    store.dispatch(
+      editionChanges({ newEntity: { ...file, note: 'x' } as never }),
+    );
+    store.dispatch(discardUnsavedChanges());
+    expect(store.getState().edition.current).toMatchObject({
+      type: 'File',
+      newEntity: undefined,
+    });
+  });
+
+  it('compares files by absolute path', () => {
+    expect(
+      isSameFile({ path: '/img/', name: 'a' }, { path: '/img', name: 'a' }),
+    ).toBe(true);
+    expect(
+      isSameFile({ path: '/img', name: 'a' }, { path: '/', name: 'a' }),
+    ).toBe(false);
+    expect(isSameFile(undefined, { path: '/', name: 'a' })).toBe(false);
   });
 
   it('ignores instance actions on a non-variable edition', () => {
