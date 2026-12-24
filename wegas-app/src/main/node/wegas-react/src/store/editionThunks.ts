@@ -29,6 +29,8 @@ import {
   discardUnsavedChanges,
   fileEdit,
   fsmEdit,
+  isEditingVariable,
+  isSameFile,
   selectEdition,
   variableCreate,
   VariableCreateEdition,
@@ -174,10 +176,15 @@ export function saveEditor(
   selectPath?: (string | number)[],
 ): AppThunk {
   return function save(scopedDispatch, getState) {
-    scopedDispatch(discardUnsavedChanges());
     const editMode = selectEdition(getState());
     if (editMode == null) {
       return;
+    }
+    // A creation or a file keeps its pending changes until it is saved: a
+    // refused creation or a failed file save must not lose them. (Variables
+    // still drop them up front, as before.)
+    if (isEditingVariable(editMode)) {
+      scopedDispatch(discardUnsavedChanges());
     }
     switch (editMode.type) {
       case 'Variable':
@@ -196,16 +203,32 @@ export function saveEditor(
             selectDescriptor(editMode.parentId) as
               | IParentDescriptor
               | undefined,
+            // select the created variable only while its creation form is
+            // still open: saved from the edition modal, another entity has
+            // been opened in the meantime
+            current =>
+              current?.type === 'VariableCreate' &&
+              current['@class'] === editMode['@class'] &&
+              current.parentId === editMode.parentId,
           ),
         );
       case 'File':
         return FileAPI.updateMetadata(value as IAbstractContentDescriptor)
           .then((res: IAbstractContentDescriptor) => {
-            if (selectUpdatedEntity) {
-              // the scope that opened the file re-selects it: used to be
-              // hard-coded to the global editing store, so a file saved from
-              // a nested form re-selected in the main editor
-              scopedDispatch(editFile(res));
+            // the scope that opened the file re-selects it: used to be
+            // hard-coded to the global editing store, so a file saved from
+            // a nested form re-selected in the main editor.
+            // Only while that file is still edited: when saved from the
+            // edition modal, another entity has been opened in the meantime.
+            const current = selectEdition(getState());
+            if (current?.type === 'File' && isSameFile(current.entity, res)) {
+              if (selectUpdatedEntity) {
+                scopedDispatch(editFile(res, editMode.cb));
+              }
+              // saved: nothing pending anymore. Also drops what was typed
+              // during the save: the form resets to the saved file, so it
+              // would otherwise stay pending but hidden
+              scopedDispatch(discardUnsavedChanges());
             }
             editMode.cb && editMode.cb(res);
           })

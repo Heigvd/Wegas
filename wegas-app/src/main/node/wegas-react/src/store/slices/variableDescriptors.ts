@@ -28,7 +28,7 @@ import { deepRemove } from '../../data/updateUtils';
 import { runEffects, unmountEffects } from '../../Helper/pageEffectsManager';
 import { managedResponseReceived } from '../actions';
 import { AppThunk, RootState, store } from '../store';
-import { selectEdition } from './edition';
+import { Edition, selectEdition } from './edition';
 import { setInitStatus } from './initStatus';
 
 export type VariableDescriptorState = Record<
@@ -167,9 +167,14 @@ export function moveDescriptor(
   };
 }
 
+/**
+ * @param selectCreated tells, from the edition when the response arrives,
+ * whether to select the created variable. Selected unconditionally if omitted.
+ */
 export function createDescriptor(
   variableDescriptor: IVariableDescriptor,
   parent?: IParentDescriptor,
+  selectCreated?: (edition: Edition | undefined) => boolean,
 ): AppThunk {
   return function (dispatch, getState) {
     const gameModelId = currentGameModelId();
@@ -178,11 +183,18 @@ export function createDescriptor(
       variableDescriptor,
       parent,
     ).then(res => {
-      manageResponseHandler(res, dispatch, selectEdition(getState()));
+      const edition = selectEdition(getState());
+      manageResponseHandler(res, dispatch, edition);
       // Assume entity[0] is what we just created.
-      return dispatch(
-        editVariable(res.updatedEntities[0] as IVariableDescriptor),
-      );
+      const created = res.updatedEntities?.[0] as
+        | IVariableDescriptor
+        | undefined;
+      // refused by the server: nothing to select, the creation form (and its
+      // pending changes) stays as it is
+      if (created == null || (selectCreated && !selectCreated(edition))) {
+        return;
+      }
+      return dispatch(editVariable(created));
     });
   };
 }

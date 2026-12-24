@@ -10,7 +10,6 @@ import { themeVar } from '../../../../Components/Theme/ThemeVars';
 import { flex, grow, secondaryButtonStyle } from '../../../../css/classes';
 import { runScript } from '../../../../store/slices/variableInstances';
 import { selectCurrentPlayer } from '../../../../store/slices/players';
-import { createScript } from '../../../../Helper/wegasEntites';
 import { wwarn } from '../../../../Helper/wegaslog';
 import { editorTabsTranslations } from '../../../../i18n/editorTabs/editorTabs';
 import { useInternalTranslate } from '../../../../i18n/internalTranslator';
@@ -18,7 +17,10 @@ import { TempScriptEditor } from '../../ScriptEditors/TempScriptEditor';
 import { CommonView, CommonViewContainer } from '../commonView';
 import { Labeled, LabeledView } from '../labeled';
 import { parseCodeIntoExpressions } from './Expressions/astManagement';
-import { removeFinalSemicolon } from './Expressions/expressionEditorHelpers';
+import {
+  parseCode,
+  removeFinalSemicolon,
+} from './Expressions/expressionEditorHelpers';
 import { WyswygScriptEditor } from './WyswygScriptEditor';
 import { dispatch } from '../../../../store/store';
 
@@ -65,6 +67,118 @@ export function returnTypes(mode?: ScriptMode): string[] | undefined {
   return mode === 'GET_CLIENT' ? ['boolean'] : undefined;
 }
 
+function getContent(value: string | IScript | undefined): string {
+  return value == null ? '' : typeof value === 'string' ? value : value.content;
+}
+
+/**
+ * The && / || joining the top-level conditions, read from the AST (not a text
+ * search, which strings or comments would fool). Undefined when the code has
+ * no such operator (single condition) or doesn't parse.
+ */
+function getConditionOperator(
+  code: string,
+  mode?: ScriptMode,
+): Operator | undefined {
+  try {
+    const statement = parse(code, {
+      sourceType: isClientMode(mode) ? 'module' : 'script',
+    }).program.body[0];
+    if (
+      statement?.type === 'ExpressionStatement' &&
+      statement.expression.type === 'LogicalExpression'
+    ) {
+      const operator = statement.expression.operator;
+      if (operator === operators[0] || operator === operators[1]) {
+        return operator;
+      }
+    }
+  } catch (e) {
+    // unparsable code: no operator
+  }
+  return undefined;
+}
+
+function getCurrentOrDefaultOperator(code: string, mode?: ScriptMode): Operator {
+  return getConditionOperator(code, mode) ?? operators[0];
+}
+
+/**
+ * True when the WYSIWYG can split a condition into statements and join them
+ * back without changing its meaning: a single expression whose conditions are
+ * all joined by the same && or || operator, with none nested. Always true for
+ * non-condition modes, which are split on ';'.
+ */
+function canSplitLosslessly(code: string, mode?: ScriptMode): boolean {
+  if (code === '' || !isScriptCondition(mode)) {
+    return true;
+  }
+  let body;
+  try {
+    body = parse(code, {
+      sourceType: isClientMode(mode) ? 'module' : 'script',
+    }).program.body;
+  } catch (e) {
+    return false;
+  }
+  const [first, ...rest] = body;
+  if (first == null) {
+    return true; // only comments
+  }
+  if (
+    first.type !== 'ExpressionStatement' ||
+    !rest.every(statement => statement.type === 'EmptyStatement')
+  ) {
+    // if "rest" contains other statements, display in code view
+    return false;
+  }
+  let expression = first.expression;
+  if (expression.type !== 'LogicalExpression') {
+    return true; // a single condition
+  }
+  const operator = expression.operator;
+  // ?? is split like && / || but would be joined back with one of them
+  if (operator !== operators[0] && operator !== operators[1]) {
+    return false;
+  }
+  // "a && b && c" parses as ((a && b) && c): walk down the left side, where
+  // each right side is one condition
+  while (expression.type === 'LogicalExpression') {
+    if (
+      expression.operator !== operator ||
+      expression.right.type === 'LogicalExpression'
+    ) {
+      return false;
+    }
+    expression = expression.left;
+  }
+  return true;
+}
+
+/**
+ * True when the code can't be shown in the WYSIWYG editor. Runs the same
+ * (pure) checks the Script effects and each ExpressionEditor would run, so
+ * such code opens directly in source mode instead of rendering WYSIWYG first
+ * and falling back.
+ * Not covered: unknown methods / argument type mismatches, which need the
+ * variable list and schema (ExpressionEditor still falls back for those).
+ */
+function needsSourceMode(code: string, mode?: ScriptMode): boolean {
+  if (code === '') {
+    return false;
+  }
+  if (!canSplitLosslessly(code, mode)) {
+    return true;
+  }
+  try {
+    return parseCodeIntoExpressions(code, mode).some(
+      statement => typeof parseCode(statement, mode) === 'string',
+    );
+  } catch (e) {
+    return true;
+  }
+}
+
 export interface ScriptView {
   mode: ScriptMode;
 }
@@ -84,21 +198,17 @@ export function Script({
   onChange,
 }: ScriptProps) {
   const [error, setError] = React.useState(errorMessage);
-  const [srcMode, setSrcMode] = React.useState(false);
-  const script = React.useRef('');
+  const [srcMode, setSrcMode] = React.useState(() =>
+    needsSourceMode(getContent(value), view.mode),
+  );
+  const script = React.useRef(getContent(value));
   const [statements, setStatements] = React.useState<string[]>([]);
-  const [operator, setOperator] = React.useState<Operator>(operators[0]);
+  const [operator, setOperator] = React.useState<Operator>(() =>
+    getCurrentOrDefaultOperator(script.current, view.mode),
+  );
   const i18nValues = useInternalTranslate(editorTabsTranslations);
 
   const { mode, label, description } = view;
-  const splitter = isScriptCondition(mode) ? operator : ';';
-
-  function getCurrentOrDefaultOperator(currentValue: string): Operator {
-    return currentValue && currentValue.indexOf(operators[1]) !== -1 ? operators[1]: operators[0];
-  }
-  function isSingleOperatorUsed(newValue: string) {
-    return newValue && newValue.indexOf(operators[0]) === -1 || newValue.indexOf(operators[1]) === -1;
-  }
 
   const testScript = React.useCallback(
     (value: string | IScript) => {
@@ -114,20 +224,37 @@ export function Script({
     [context],
   );
 
+  // The stored script carries more than content/language (e.g. parentId,
+  // parentType): keep a ref, so that typing the original code back gives an
+  // object equal to the stored one and avoids a dirty form.
+  const storedScriptRef = React.useRef<IScript>();
+  storedScriptRef.current =
+    value != null && typeof value === 'object' ? value : undefined;
+
   const onCodeChange = React.useCallback(
-    (value: string) => {
-      if (value !== script.current) {
-        script.current = value;
-        onChange(
-          createScript(value, isClientMode(mode) ? 'typescript' : 'javascript'),
-        );
+    (code: string) => {
+      if (code !== script.current) {
+        script.current = code;
+        const storedScript = storedScriptRef.current;
+        const language = isClientMode(mode) ? 'typescript' : 'javascript';
+        // keep the stored spelling (e.g. legacy "JavaScript") to avoid dirty form
+        const keepStoredLanguage =
+          storedScript?.language?.toLowerCase() === language;
+
+        onChange({
+          ...storedScript,
+          '@class': 'Script',
+          content: code,
+          language: keepStoredLanguage ? storedScript!.language : language,
+        });
       }
     },
     [onChange, mode],
   );
 
   const onStatementsChange = React.useCallback(
-    (statements: string[]) => {
+    (statements: string[], op: Operator = operator) => {
+      const splitter = isScriptCondition(mode) ? op : ';';
       const newValue =
         statements.map(removeFinalSemicolon).join(splitter + '\n') + ';';
       try {
@@ -141,7 +268,18 @@ export function Script({
         setError([handleError(e)]);
       }
     },
-    [mode, onCodeChange, splitter],
+    [mode, onCodeChange, operator],
+  );
+
+  //Regenerate the code only when the user actually picks another operator
+  const onSelectOperator = React.useCallback(
+    (op: Operator) => {
+      setOperator(op);
+      if (op !== operator && !srcMode && (error == null || error.length === 0)) {
+        onStatementsChange(statements, op);
+      }
+    },
+    [operator, srcMode, error, statements, onStatementsChange],
   );
 
   React.useEffect(() => {
@@ -155,23 +293,21 @@ export function Script({
   }, [error]);
 
   React.useEffect(() => {
-    const newValue =
-      value == null ? '' : typeof value === 'string' ? value : value.content;
+    const newValue = getContent(value);
     if (script.current !== newValue) {
       script.current = newValue;
-      setOperator(getCurrentOrDefaultOperator(script.current));
+      setOperator(getCurrentOrDefaultOperator(script.current, mode));
     }
-  }, [value]);
+  }, [value, mode]);
 
   React.useEffect(() => {
     try {
-      const newValue =
-        value == null ? '' : typeof value === 'string' ? value : value.content;
+      const newValue = getContent(value);
       if (newValue === '') {
         setStatements([]);
       } else {
         const newStatements = parseCodeIntoExpressions(newValue, mode);
-        if(isSingleOperatorUsed(newValue)) {
+        if (canSplitLosslessly(newValue, mode)) {
           setStatements(oldStatements => {
             if (isEqual(oldStatements, newStatements)) {
               return oldStatements;
@@ -179,6 +315,15 @@ export function Script({
               return newStatements;
             }
           });
+          // Keep the operator in sync with the code, including edits typed in
+          // source mode (the [value] effect skips those). Without an operator
+          // in the code (single statement), keep the user's choice.
+          const codeOperator = isScriptCondition(mode)
+            ? getConditionOperator(newValue, mode)
+            : undefined;
+          if (codeOperator != null) {
+            setOperator(codeOperator);
+          }
           setError(undefined);
         }
         else {
@@ -190,18 +335,6 @@ export function Script({
     }
   }, [mode, value]);
 
-  React.useEffect(() => {
-    if (!error && !srcMode) {
-      // TODO : Something could be done when in src mode
-      if (statements !== null) {
-        onStatementsChange(statements);
-      }
-      else {
-        setSrcMode(true);
-      }
-    }
-  }, [operator, error, srcMode]);
-
   return (
     <CommonViewContainer view={view} errorMessage={error}>
       <Labeled label={label} description={description}>
@@ -212,7 +345,12 @@ export function Script({
                 <div className={grow}>{labelNode}</div>
                 <IconButton
                   icon="code"
-                  disabled={error != null}
+                  disabled={
+                    error != null ||
+                    // WYSIWYG can't represent this code: its statements
+                    // would be stale and rebuild (corrupt) the code
+                    (srcMode && !canSplitLosslessly(getContent(value), mode))
+                  }
                   tooltip={i18nValues.variableProperties.toggleCoding}
                   pressed={error !== undefined}
                   onClick={() => setSrcMode(sm => !sm)}
@@ -228,7 +366,7 @@ export function Script({
                   <DropMenu
                     label={operator}
                     items={operators.map(o => ({ label: o, value: o }))}
-                    onSelect={({ label }) => setOperator(label)}
+                    onSelect={({ label }) => onSelectOperator(label)}
                     buttonClassName={secondaryButtonStyle}
                   />
                 )}

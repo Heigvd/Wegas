@@ -32,6 +32,7 @@ export interface FileBrowserProps extends ClassStyleId, DisabledReadonly {
   pickType?: FilePickingType;
   filter?: FileFilter;
   localDispatch?: EditingDispatch;
+  localState?: FileBrowserNodeProps['localState'];
 }
 
 export function FileBrowser({
@@ -45,6 +46,7 @@ export function FileBrowser({
   pickType,
   filter,
   localDispatch,
+  localState,
   className,
   style,
   id,
@@ -100,6 +102,7 @@ export function FileBrowser({
           pickType={pickType}
           filter={filter}
           localDispatch={localDispatch}
+          localState={localState}
           className={fileBrowserStyle}
           {...options}
         />
@@ -135,6 +138,7 @@ export default function FileBrowserWithMeta({
                 : []
             }
             localDispatch={localDispatch}
+            localState={localState}
             onFileClick={() => focusTab(mainLayoutId, 'Variable Properties')}
             disabled={disabled}
             readOnly={readOnly}

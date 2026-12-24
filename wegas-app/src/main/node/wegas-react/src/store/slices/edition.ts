@@ -81,6 +81,22 @@ export function isEditingVariable(
   );
 }
 
+/**
+ * Whether two content descriptors are the same file (same absolute path).
+ * Not using API/files.api's generateAbsolutePath: it would import the store.
+ */
+export function isSameFile(
+  a: Pick<IAbstractContentDescriptor, 'path' | 'name'> | undefined,
+  b: Pick<IAbstractContentDescriptor, 'path' | 'name'> | undefined,
+): boolean {
+  return (
+    a != null &&
+    b != null &&
+    a.name === b.name &&
+    a.path.replace(/\/$/, '') === b.path.replace(/\/$/, '')
+  );
+}
+
 /* ------------------------------------------------------------------------- *
  * Slice
  * ------------------------------------------------------------------------- */
@@ -131,11 +147,21 @@ const editionSlice = createSlice({
         current.instanceEditing = action.payload.open ? {} : undefined;
       }
     },
-    instanceEdit(state, action: PayloadAction<{ instance?: IAbstractEntity }>) {
+    /**
+     * `saved` tells whether the instance has pending changes: false (default)
+     * for an edit from the form, true when an instance is merely selected.
+     */
+    instanceEdit(
+      state,
+      action: PayloadAction<{ instance?: IAbstractEntity; saved?: boolean }>,
+    ) {
       const current = state.current;
       if (action.payload.instance != null && isEditingVariable(current)) {
         current.instanceEditing = {
-          editedInstance: { instance: action.payload.instance, saved: false },
+          editedInstance: {
+            instance: action.payload.instance,
+            saved: action.payload.saved ?? false,
+          },
         };
       }
     },
@@ -168,10 +194,16 @@ const editionSlice = createSlice({
         cb?: (newEntity: IAbstractContentDescriptor) => void;
       }>,
     ) {
+      const previous = state.current;
       state.current = {
         type: 'File',
         ...action.payload,
-        newEntity: undefined,
+        // keep pending changes only when the same file is re-opened
+        newEntity:
+          previous?.type === 'File' &&
+          isSameFile(previous.entity, action.payload.entity)
+            ? previous.newEntity
+            : undefined,
       };
     },
     variableCreate(
@@ -193,9 +225,8 @@ const editionSlice = createSlice({
       };
     },
     discardUnsavedChanges(state) {
-      const current = state.current;
-      if (isEditingVariable(current)) {
-        current.newEntity = undefined;
+      if (state.current != null) {
+        state.current.newEntity = undefined;
       }
     },
     closeEditor(state) {
@@ -216,6 +247,42 @@ const editionSlice = createSlice({
  * store/localEdition.ts), so thunks never need to know which scope they run in.
  */
 export const selectEdition = (state: RootState) => state.edition.current;
+
+/**
+ * What must be saved to keep the pending changes of an edition: the edited
+ * descriptor (`newEntity`) and/or the edited instance (not `saved`).
+ *
+ * A pending *default* instance is put into the descriptor rather than returned
+ * on its own: the server merges `defaultInstance` with the descriptor, so two
+ * separate saves would let the descriptor's stale copy overwrite the edit.
+ */
+export function getPendingChanges(edition: Edition | undefined): {
+  descriptor?: IAbstractEntity;
+  instance?: IAbstractEntity;
+} {
+  if (edition == null) {
+    return {};
+  }
+  const descriptor = edition.newEntity;
+  const editedInstance = isEditingVariable(edition)
+    ? edition.instanceEditing?.editedInstance
+    : undefined;
+  const instance =
+    editedInstance != null && !editedInstance.saved
+      ? editedInstance.instance
+      : undefined;
+
+  if (descriptor != null && instance != null) {
+    const defaultInstance = (descriptor as Partial<IVariableDescriptor>)
+      .defaultInstance;
+    if (defaultInstance != null && defaultInstance.id === instance.id) {
+      return {
+        descriptor: { ...descriptor, defaultInstance: instance } as IAbstractEntity,
+      };
+    }
+  }
+  return { descriptor, instance };
+}
 
 export const {
   variableEdit,

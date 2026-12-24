@@ -40,6 +40,8 @@ import { MessageString } from '../MessageString';
 import { TextPrompt } from '../TextPrompt';
 import { dispatch } from '../../../store/store';
 import { EditingDispatch } from '../../../store/localEdition';
+import { Edition } from '../../../store/slices/edition';
+import { useOnFileEditionChangesModal } from '../../../Components/Modal';
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // styles
@@ -246,6 +248,10 @@ export interface FileBrowserNodeProps extends ClassStyleId, DisabledReadonly {
    * localDispatch
    */
   localDispatch?: EditingDispatch;
+  /**
+   * localState - edition of the local scope, to guard its pending changes
+   */
+  localState?: Readonly<Edition>;
 }
 
 export function FileBrowserNode({
@@ -263,12 +269,17 @@ export function FileBrowserNode({
   pickType,
   filter,
   localDispatch,
+  localState,
   className,
   style,
   disabled,
   readOnly,
 }: FileBrowserNodeProps) {
   const actionAllowed = isActionAllowed({ disabled, readOnly });
+  const onEditionChanges = useOnFileEditionChangesModal(
+    localState,
+    localDispatch,
+  );
   const i18nValues = useInternalTranslate(commonTranslations);
   const i18nEditorValues = useInternalTranslate(editorTabsTranslations);
 
@@ -617,10 +628,17 @@ export function FileBrowserNode({
               !isRootNode &&
               actionAllowed
             ) {
-              onFileClick(currentFile, setCurrentFile);
-              if (!pickOnly) {
-                const scopedDispatch = (e.ctrlKey && localDispatch) || dispatch;
-                scopedDispatch(editFile(currentFile, setCurrentFile));
+              if (pickOnly) {
+                onFileClick(currentFile, setCurrentFile);
+              } else {
+                // opening the file replaces the current edition: prompt
+                // first if it has pending changes
+                onEditionChanges(currentFile, e, e => {
+                  onFileClick(currentFile, setCurrentFile);
+                  const scopedDispatch =
+                    (e.ctrlKey && localDispatch) || dispatch;
+                  scopedDispatch(editFile(currentFile, setCurrentFile));
+                });
               }
             }
           }}
@@ -876,6 +894,7 @@ export function FileBrowserNode({
                     pickType={pickType}
                     filter={filter}
                     localDispatch={localDispatch}
+                    localState={localState}
                     disabled={disabled}
                     readOnly={readOnly}
                   />

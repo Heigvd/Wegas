@@ -380,7 +380,10 @@ export function TempScriptEditor(props: TempScriptEditorProps) {
   }, [onChange, srcModel, trimFunctionToScript]);
 
   React.useEffect(() => {
-    srcModel?.onDidChangeContent(handleChange);
+    // dispose the previous listener, otherwise they pile up and the oldest
+    // (stale) handleChange is the one that actually emits
+    const listener = srcModel?.onDidChangeContent(handleChange);
+    return () => listener?.dispose();
   }, [handleChange, srcModel]);
 
   const handleBlur = React.useCallback(

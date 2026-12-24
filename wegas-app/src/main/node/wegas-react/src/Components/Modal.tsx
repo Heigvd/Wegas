@@ -2,6 +2,7 @@ import { css, cx } from '@emotion/css';
 import { get } from 'lodash-es';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { IAbstractContentDescriptor, IVariableInstance } from 'wegas-ts-api';
 import {
   componentMarginLeft,
   contentCenter,
@@ -17,10 +18,15 @@ import {
 } from '../css/classes';
 import { saveEditor } from '../store/editionThunks';
 import {
+  discardUnsavedChanges,
+  Edition,
   editionHighlight,
+  getPendingChanges,
   isEditingVariable,
+  isSameFile,
   selectEdition,
 } from '../store/slices/edition';
+import { updateInstance } from '../store/slices/variableInstances';
 import { store, dispatch } from '../store/store';
 import { focusTab } from '../Editor/Components/LinearTabLayout/LinearLayout';
 import { CTreeProps } from '../Editor/Components/Variable/CTree';
@@ -463,7 +469,24 @@ export function EditionModal({
   );
 }
 
-export function useOnEditionChangesModal(
+/**
+ * Whether the edition holds changes that are not saved yet: an edited entity
+ * (descriptor, file, new variable) or an edited instance.
+ */
+function hasPendingInstance(state: Edition | undefined): boolean {
+  return (
+    isEditingVariable(state) &&
+    state.instanceEditing?.editedInstance != null &&
+    !state.instanceEditing.editedInstance.saved
+  );
+}
+
+/**
+ * Before an action that replaces the current edition, prompts to save or drop
+ * its pending changes. `isUnsaved` tells, from the edition of the scope the
+ * action runs in, whether the action would lose any.
+ */
+function useEditionChangesGuard(
   forceLocalDispatch: SharedTreeProps['forceLocalDispatch'],
   localState: SharedTreeProps['localState'],
   localDispatch: SharedTreeProps['localDispatch'],
@@ -471,49 +494,49 @@ export function useOnEditionChangesModal(
   const { showModal } = React.useContext(modalCTX);
 
   return function (
-    variableId: CTreeProps['variableId'],
+    isUnsaved: (state: Edition | undefined) => boolean,
     e: ModifierKeysEvent,
     onClickAction: (e: ModifierKeysEvent) => void,
   ) {
-    const globalState = selectEdition(store.getState());
-    const localChanges = forceLocalDispatch || e.ctrlKey;
-    const state = localChanges ? localState : globalState;
+    // same rule as the click actions: local only when a local scope exists
+    const localChanges =
+      localDispatch != null && (forceLocalDispatch || e.ctrlKey);
+    const state = localChanges ? localState : selectEdition(store.getState());
     const scopedDispatch = localChanges ? localDispatch : dispatch;
-    let pathEntity = state?.newEntity;
 
-    if (isEditingVariable(state)) {
-      if (Array.isArray(state.path) && state.path.length > 0) {
-        pathEntity = get(pathEntity, state.path);
-      }
-    }
-
-    const unsaved =
-      (pathEntity != null && pathEntity.id !== variableId) ||
-      (isEditingVariable(state) &&
-        state.instanceEditing?.editedInstance != null &&
-        state.instanceEditing.editedInstance.saved);
-
-    if (unsaved) {
+    if (isUnsaved(state)) {
       showModal(
         <EditionModal
           onSaveChanges={() => {
-            if (
-              state != null &&
-              state?.newEntity != null &&
-              scopedDispatch != null
-            ) {
-              scopedDispatch(saveEditor(state?.newEntity));
-              onClickAction(e);
+            if (scopedDispatch == null) {
+              return;
             }
+            // pending instance edits are saved too (used to be ignored: with
+            // only an instance edited, Save did nothing and blocked the click)
+            const { descriptor, instance } = getPendingChanges(state);
+            if (descriptor == null && instance == null) {
+              return;
+            }
+            if (descriptor != null) {
+              scopedDispatch(saveEditor(descriptor));
+            }
+            if (instance != null) {
+              scopedDispatch(updateInstance(instance as IVariableInstance));
+            }
+            onClickAction(e);
           }}
           onDeleteChanges={() => {
+            // Drop the pending changes: re-opening another part of the
+            // same entity (e.g. another FSM state/transition) keeps newEntity,
+            // which would make every following selection look unsaved.
+            if (scopedDispatch != null) {
+              scopedDispatch(discardUnsavedChanges());
+            }
             onClickAction(e);
           }}
           onShowChanges={() => {
             if (scopedDispatch != null) {
-              scopedDispatch(
-                editionHighlight({ highlight: true }),
-              );
+              scopedDispatch(editionHighlight({ highlight: true }));
             }
             if (!localChanges) {
               focusTab(mainLayoutId, 'Variable Properties');
@@ -524,5 +547,73 @@ export function useOnEditionChangesModal(
     } else {
       onClickAction(e);
     }
+  };
+}
+
+/**
+ * Guards the selection of a variable (or a part of it) against losing the
+ * pending changes of the current edition.
+ */
+export function useOnEditionChangesModal(
+  forceLocalDispatch: SharedTreeProps['forceLocalDispatch'],
+  localState: SharedTreeProps['localState'],
+  localDispatch: SharedTreeProps['localDispatch'],
+) {
+  const guard = useEditionChangesGuard(
+    forceLocalDispatch,
+    localState,
+    localDispatch,
+  );
+
+  return function (
+    variableId: CTreeProps['variableId'],
+    e: ModifierKeysEvent,
+    onClickAction: (e: ModifierKeysEvent) => void,
+  ) {
+    guard(
+      state => {
+        let pathEntity = state?.newEntity;
+        if (
+          isEditingVariable(state) &&
+          Array.isArray(state.path) &&
+          state.path.length > 0
+        ) {
+          pathEntity = get(pathEntity, state.path);
+        }
+        return (
+          (pathEntity != null && pathEntity.id !== variableId) ||
+          hasPendingInstance(state)
+        );
+      },
+      e,
+      onClickAction,
+    );
+  };
+}
+
+/**
+ * Guards the selection of a file against losing the pending changes of the
+ * current edition (another file's metadata, a variable, ...).
+ */
+export function useOnFileEditionChangesModal(
+  localState: SharedTreeProps['localState'],
+  localDispatch: SharedTreeProps['localDispatch'],
+) {
+  const guard = useEditionChangesGuard(false, localState, localDispatch);
+
+  return function (
+    file: IAbstractContentDescriptor,
+    e: ModifierKeysEvent,
+    onClickAction: (e: ModifierKeysEvent) => void,
+  ) {
+    guard(
+      state =>
+        // re-opening the edited file keeps its pending changes
+        (state?.newEntity != null &&
+          !(state.type === 'File' && isSameFile(state.entity, file))) ||
+        hasPendingInstance(state),
+      e,
+      onClickAction,
+    );
   };
 }
