@@ -61,14 +61,6 @@ import {
 import { selectCurrentPlayerId } from '../../store/slices/players';
 import { selectCurrentTeamId } from '../../store/slices/teams';
 
-/*const transparentDropDownButton = css({
-  backgroundColor: 'transparent',
-  color: 'inherit',
-  '&:hover': {
-    backgroundColor: 'transparent',
-  },
-});*/
-
 const reduceButtonStyle = css({
   '&.iconOnly': {
     justifyContent: 'center',
@@ -242,6 +234,9 @@ function sessionSelector(s: RootState) {
   };
 }
 
+const isAdmin =
+  CurrentUser.roles?.some(role => role.name === 'Administrator') ?? false;
+
 export default function Header() {
   const { currentFeatures } = React.useContext(featuresCTX);
   const { currentRole } = React.useContext(roleCTX);
@@ -258,6 +253,7 @@ export default function Header() {
   const langSelector = useLangToggler();
   const loggerLevelTogglers = useLoggerLevelSelector();
   const authorizationTogglers = useAuthorizations();
+  const advancedMode = isFeatureEnabled(currentFeatures, 'ADVANCED');
 
   const teams = useAppSelector(s => {
     return Object.values(s.teams.entities);
@@ -383,7 +379,7 @@ export default function Header() {
                     }),
                   ),
                 },
-                loggerLevelTogglers,
+                ...((advancedMode || isAdmin) ? [loggerLevelTogglers] : []),
                 {
                   label: (
                     <div
@@ -401,7 +397,7 @@ export default function Header() {
                     </div>
                   ),
                 },
-                authorizationTogglers,
+                ...((advancedMode || isAdmin) ? [authorizationTogglers] : []),
               ]}
               buttonClassName={cx(
                 defaultMarginLeft,
@@ -438,14 +434,14 @@ export default function Header() {
             {isFeatureEnabled(currentFeatures, 'MODELER') && (
               <ModelPropagator gameModel={gameModel} />
             )}
-            {isFeatureEnabled(currentFeatures, 'ADVANCED') && (
+            {advancedMode && (
               <NotificationMenu className={componentMarginRight} />
             )}
             <DropMenu
               label={<IconComp icon="gamepad" />}
               items={[
                 langSelector,
-                ...(isFeatureEnabled(currentFeatures, 'ADVANCED')
+                ...(advancedMode
                   ? [teamsMenuItem, createExtraTestPlayerItem]
                   : []),
               ]}

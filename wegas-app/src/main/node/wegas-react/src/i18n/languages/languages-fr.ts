@@ -27,4 +27,6 @@ export const languagesTranslationsFR: LanguagesTranslations = {
   saveModifications: 'Sauvegarder les modifications',
   hideOptions: 'Masquer options',
   showOptions: 'Montrer options',
+  expandAll: 'Tout ouvrir',
+  collapseAll: 'Tout fermer',
 };
