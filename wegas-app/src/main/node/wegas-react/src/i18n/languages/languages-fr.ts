@@ -7,26 +7,44 @@ export const languagesTranslationsFR: LanguagesTranslations = {
     `Êtes-vous sur de vouloir supprimer toutes les traductions ${
       outdated ? 'obsolètes ' : ''
     } de ${language}?`,
-  outdated: 'obsolète',
-  upToDate: 'a jour',
-  noTranslation: 'aucune traduction',
+  outdated: 'Obsolète',
+  upToDate: 'À jour',
+  noTranslation: 'Non traduit',
   saveTranslations: 'Sauvegarder les traductions',
   clearTranslations: 'Supprimer les traductions',
   outdatedTranslations: 'Traductions obsolètes',
   allTranslations: 'Toutes les traductions',
   translateFrom: 'Traduire depuis',
-  translateWithDeepl: 'Traduire avec DeepL',
+  swapLanguages: (first: string, second: string) =>
+    `Inverser l'ordre de ${first} et ${second}`,
   copyFrom: 'Copier à partir de',
   CONTENT_EDITOR: 'Editeur de contenu',
   SCENARIO_EDITOR: 'Editeur de scénario',
   translationManagement: 'Gestion de la traduction',
-  outdateOtherLanguages: 'Rendre les autres langues dépassés',
-  markAsOutdated: 'Marquer comme dépassé',
+  outdateOthersQuestion: (languages: string, nb?: number) =>
+    nb && nb > 1
+      ? `Rendre ${languages} obsolète pour les ${nb} champs concernés ?`
+      : `Rendre ${languages} obsolète pour ce champ ?`,
+  outdateOthersYes: 'Oui, rendre obsolète',
+  outdateOthersNo: 'Non, juste enregistrer',
+  markAsOutdated: 'Marquer comme obsolète',
   markAsUpToDate: 'Marquer comme à jour',
   undoModifications: 'Annuler les modifications',
   saveModifications: 'Sauvegarder les modifications',
-  hideOptions: 'Masquer options',
-  showOptions: 'Montrer options',
+  unsavedModifications: 'Modifications non enregistrées',
+  nbUnsavedModifications: (nb: number) =>
+    `${nb} ${nb > 1 ? 'modifications non enregistrées' : 'modification non enregistrée'}`,
+  filterAll: 'Tout',
+  filterOutdated: 'Obsolètes',
+  filterUntranslated: 'Non traduits',
+  filterUnsaved: 'Non enregistrés',
+  noFilterResult: 'Aucun champ ne correspond à ce filtre.',
+  showMoreFields: (nbRemaining: number) =>
+    `Afficher plus de champs (${nbRemaining} restants)`,
+  previousOutdated: 'Obsolète précédent',
+  nextOutdated: 'Obsolète suivant',
+  outdatedPosition: (position: number, total: number) =>
+    total > 0 ? `Obsolète ${position || '–'} / ${total}` : 'Aucun obsolète',
   expandAll: 'Tout ouvrir',
   collapseAll: 'Tout fermer',
 };
