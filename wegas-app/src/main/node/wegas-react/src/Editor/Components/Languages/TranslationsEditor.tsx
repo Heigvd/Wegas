@@ -3,6 +3,7 @@ import { css, cx } from '@emotion/css';
 import { produce } from 'immer';
 import { isArray } from 'lodash-es';
 import * as React from 'react';
+import { IResult } from 'wegas-ts-api';
 import {
   IInScriptUpdate,
   ITranslationUpdate,
@@ -45,7 +46,7 @@ import {
   mediumPadding_sides,
   secondaryButtonStyle,
 } from '../../../css/classes';
-import { RootState, dispatch } from '../../../store/store';
+import { RootState, dispatch, store } from '../../../store/store';
 import { editGameModel } from '../../../store/slices/gameModel';
 import { manageResponseHandler } from '../../../store/managedResponse';
 import { entityIs } from '../../../data/entities';
@@ -61,6 +62,7 @@ import {
   useDataSelector,
 } from '../../../store/hooks';
 import { wwarn } from '../../../Helper/wegaslog';
+import sanitize, { toFullUrl } from '../../../Helper/sanitize';
 import { commonTranslations } from '../../../i18n/common/common';
 import { useInternalTranslate } from '../../../i18n/internalTranslator';
 import { languagesTranslations } from '../../../i18n/languages/languages';
@@ -381,6 +383,97 @@ function OutdateOthersQuestion({
   );
 }
 
+const htmlPreviewStyle = css({
+  minHeight: '2.5em',
+  padding: '5px 10px',
+  border: '1px solid ' + themeVar.colors.DisabledColor,
+  borderRadius: themeVar.dimensions.BorderRadius,
+  backgroundColor: themeVar.colors.BackgroundColor,
+  overflowWrap: 'anywhere',
+  '& img': {
+    maxWidth: '100%',
+  },
+});
+
+const htmlPreviewEditableStyle = css({
+  cursor: 'text',
+  '&:hover, &:focus': {
+    borderColor: themeVar.colors.PrimaryColor,
+    outline: 'none',
+  },
+});
+
+const htmlPreviewEmptyStyle = css({
+  fontStyle: 'italic',
+  color: themeVar.colors.DisabledColor,
+});
+
+interface HTMLPreviewProps {
+  value: string | null;
+  disabled: boolean;
+  emptyLabel: string;
+  onEdit: () => void;
+}
+
+/**
+ * Read-only rendering of an HTML translation, replaced by the editor on click
+ */
+const HTMLPreview = React.memo(function HTMLPreview({
+  value,
+  disabled,
+  emptyLabel,
+  onEdit,
+}: HTMLPreviewProps) {
+  const html = React.useMemo(
+    () => (value ? sanitize(toFullUrl(value)) : ''),
+    [value],
+  );
+
+  // Links in the content must not navigate away from the editor
+  // (unsaved modifications would be lost): a click on them opens the editor instead
+  const onClick = (e: React.MouseEvent) => {
+    if (e.target instanceof Element && e.target.closest('a') != null) {
+      e.preventDefault();
+    }
+    if (!disabled) {
+      onEdit();
+    }
+  };
+
+  const editProps = disabled
+    ? { onClick }
+    : {
+        role: 'button',
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onEdit();
+          }
+        },
+      };
+
+  return html ? (
+    <div
+      className={cx(htmlPreviewStyle, {
+        [htmlPreviewEditableStyle]: !disabled,
+      })}
+      dangerouslySetInnerHTML={{ __html: html }}
+      {...editProps}
+    />
+  ) : (
+    <div
+      className={cx(htmlPreviewStyle, htmlPreviewEmptyStyle, {
+        [htmlPreviewEditableStyle]: !disabled,
+      })}
+      {...editProps}
+    >
+      {emptyLabel}
+    </div>
+  );
+});
+
 interface TranslationItemViewProps extends SharedItemViewProps {
   value: string | null;
   state: TranslationState;
@@ -398,6 +491,9 @@ interface TranslationItemViewProps extends SharedItemViewProps {
   /** the user just navigated to this card */
   isTarget: boolean;
   onStatusChange: (upToDate: boolean) => void;
+  /** the user opened the HTML editor */
+  editing: boolean;
+  onEdit: () => void;
 }
 
 function TranslationItemView({
@@ -418,6 +514,8 @@ function TranslationItemView({
   cardRef,
   isTarget,
   onStatusChange,
+  editing,
+  onEdit,
 }: TranslationItemViewProps) {
   const i18nValues = useInternalTranslate(languagesTranslations);
   const translatableLanguages = useTranslatableLanguages();
@@ -497,12 +595,24 @@ function TranslationItemView({
         </div>
       </div>
       {view === 'i18nhtml' ? (
-        <HTMLEditor
-          value={value || ''}
-          onChange={onValueChange}
-          disabled={disabled}
-          toolbarLayout='full'
-        />
+        // Mounting a rich text editor is expensive: show a light preview until
+        // the user wants to edit. Keep the editor while there are unsaved changes.
+        editing || unsaved ? (
+          <HTMLEditor
+            value={value || ''}
+            onChange={onValueChange}
+            disabled={disabled}
+            toolbarLayout="full"
+            autoFocus={editing}
+          />
+        ) : (
+          <HTMLPreview
+            value={value}
+            disabled={disabled}
+            emptyLabel={i18nValues.noTranslation}
+            onEdit={onEdit}
+          />
+        )
       ) : (
         <SimpleInput
           value={value || ''}
@@ -639,6 +749,8 @@ function TranslatableContentView({
   const cardRef = React.useRef<HTMLDivElement>(null);
   const languages = useGameModel().languages;
   const [asking, setAsking] = React.useState(false);
+  const [editing, setEditing] = React.useState(false);
+  const startEditing = React.useCallback(() => setEditing(true), []);
 
   let editedTranslation: ITranslationUpdate | IInScriptUpdate | undefined;
   if (script == null) {
@@ -749,6 +861,8 @@ function TranslatableContentView({
 
   function save(outdateOthers: boolean) {
     setAsking(false);
+    // The preview comes back once saved: the editor stays while it is unsaved
+    setEditing(false);
     saveTranslation(translationObject, outdateOthers).then(res => {
       manageResponseHandler(res);
       if (hasBeenSaved(res)) {
@@ -779,7 +893,12 @@ function TranslatableContentView({
       }
       unsaved={unsaved}
       view={view}
-      onUndo={() => setValue(languageCode)(undefined)}
+      editing={editing}
+      onEdit={startEditing}
+      onUndo={() => {
+        setEditing(false);
+        setValue(languageCode)(undefined);
+      }}
       onSave={() => {
         if (codesToOutdate.length > 0) {
           // Clicking again on the save button closes the question
@@ -831,7 +950,7 @@ interface ExpressionViewProps
   > {
   expression: TranslatableExpression;
   fieldName: string;
-  parentDescriptor: IVariableDescriptor;
+  parentDescriptor: IAbstractEntity;
   indexOffset: number;
 }
 
@@ -893,17 +1012,41 @@ function ExpressionView({
   );
 }
 
+interface ParsedTranslatableScript {
+  parentDescriptor: IAbstractEntity;
+  expressions: TranslatableExpression[];
+}
+
+/**
+ * Parsing a script (babel + schema generation) is expensive and the result
+ * is the same for every displayed language: cache it per script object.
+ * Script objects are replaced (not mutated) when the variable changes.
+ */
+let parsedScriptsCache = new WeakMap<
+  IScript,
+  Map<string, ParsedTranslatableScript>
+>();
+
 /**
  * Finds the expressions of a script which contain translatable texts
+ * @param parent entity owning the script, see ScriptViewProps
  */
-function getTranslatableExpressions(
+function parseTranslatableScript(
   value: IScript,
   fieldName: string,
-): {
-  parentDescriptor: IVariableDescriptor;
-  expressions: TranslatableExpression[];
-} {
-  const parentDescriptor = selectDescriptor(value.parentId!)!;
+  parent?: IAbstractEntity,
+): ParsedTranslatableScript {
+  let byField = parsedScriptsCache.get(value);
+  if (byField == null) {
+    byField = new Map();
+    parsedScriptsCache.set(value, byField);
+  }
+  const cached = byField.get(fieldName);
+  if (cached != null) {
+    return cached;
+  }
+
+  const parentDescriptor = parent ?? selectDescriptor(value.parentId!)!;
   const parentSchema = (getEditionConfig(parentDescriptor)) as {
     properties: { [key: string]: { view: { mode: ScriptMode } } };
   };
@@ -949,7 +1092,9 @@ function getTranslatableExpressions(
     }
   }
 
-  return { parentDescriptor, expressions };
+  const result = { parentDescriptor, expressions };
+  byField.set(fieldName, result);
+  return result;
 }
 
 /**
@@ -958,7 +1103,7 @@ function getTranslatableExpressions(
 function getExpressionFields(
   { attributes, translatableEntries, offsetIndex }: TranslatableExpression,
   fieldName: string,
-  parentDescriptor: IVariableDescriptor,
+  parentDescriptor: IAbstractEntity,
 ): VariableField[] {
   return translatableEntries.flatMap(([k, v], i) => {
     const translatable: unknown = attributes.arguments?.[+k];
@@ -980,6 +1125,8 @@ function getExpressionFields(
 interface ScriptViewProps extends Omit<TranslationViewItemProps, 'view'> {
   fieldName: string;
   value: IScript;
+  /** Entity owning the script (a descriptor or a Result). Defaults to the descriptor matching the script's parentId */
+  parent?: IAbstractEntity;
 }
 
 function ScriptView({
@@ -989,10 +1136,11 @@ function ScriptView({
   language,
   depth,
   selectedLanguages,
+  parent,
 }: ScriptViewProps) : JSX.Element {
   const { visible } = React.useContext(navigationCTX);
   const { parentDescriptor, expressions: allExpressions } =
-    getTranslatableExpressions(value, fieldName);
+    parseTranslatableScript(value, fieldName, parent);
   const expressions = visible
     ? allExpressions.filter(e =>
         getExpressionFields(e, fieldName, parentDescriptor).some(({ key }) =>
@@ -1041,12 +1189,15 @@ interface SharedTranslationViewProps {
 
 interface AsyncTranslationViewProps extends SharedTranslationViewProps {
   translations: Translations;
+  /** Entity owning the translations, needed to update translations inside its scripts */
+  parent?: IAbstractEntity;
 }
 
 function TranslationsView({
   translations,
   selectedLanguages,
   depth,
+  parent,
 }: AsyncTranslationViewProps) {
   const { visible } = React.useContext(navigationCTX);
   return (
@@ -1075,6 +1226,7 @@ function TranslationsView({
                   language={language}
                   depth={index === 0 ? depth : undefined}
                   selectedLanguages={selectedLanguages}
+                  parent={parent}
                 />
               ) : (
                 <TranslatableContentView
@@ -1182,18 +1334,20 @@ interface TranslatableField extends VariableField {
 }
 
 /**
- * Lists the translatable texts of a variable, in the order of display.
+ * Lists the translatable texts of a variable or a result, in the order of
+ * display.
  */
-function getVariableFields(variable: IVariableDescriptor): VariableField[] {
+function getEntityFields(entity: IVariableDescriptor | IResult): VariableField[] {
   try {
-    return Object.entries(getTranslatableProperties(variable)).flatMap(
+    return Object.entries(getTranslatableProperties(entity)).flatMap(
       ([fieldName, entry]) => {
         if (entry.value == null) {
           return [];
         } else if (entry.type === 'script') {
-          const { parentDescriptor, expressions } = getTranslatableExpressions(
+          const { parentDescriptor, expressions } = parseTranslatableScript(
             entry.value,
             fieldName,
+            entity,
           );
           return expressions.flatMap(e =>
             getExpressionFields(e, fieldName, parentDescriptor),
@@ -1211,9 +1365,22 @@ function getVariableFields(variable: IVariableDescriptor): VariableField[] {
     );
   } catch (e) {
     // One unreadable script must not break the whole editor
-    wwarn(`Cannot list the translations of ${variable.name}`, e);
+    wwarn(`Cannot list the translations of ${entity.name}`, e);
     return [];
   }
+}
+
+/**
+ * Lists the translatable texts of a variable, followed by the ones of its
+ * results if it is a choice, as displayed by TranslationView.
+ */
+function getVariableFields(variable: IVariableDescriptor): VariableField[] {
+  return [
+    ...getEntityFields(variable),
+    ...(entityIs(variable, 'ChoiceDescriptor', true)
+      ? variable.results.flatMap(getEntityFields)
+      : []),
+  ];
 }
 
 /**
@@ -1233,6 +1400,7 @@ function useTranslatableFields(rootIds: number[]): TranslatableField[] {
     if (nbVariables !== cache.current.nbVariables) {
       // The way a script is read depends on the variables it uses
       cache.current = { nbVariables, fields: new WeakMap() };
+      parsedScriptsCache = new WeakMap();
     }
     const cachedFields = cache.current.fields;
 
@@ -1282,12 +1450,87 @@ function TranslationView({
   );
 
   return variable ? (
-    <TranslationsView
-      depth={depth}
-      selectedLanguages={selectedLanguages}
-      translations={translations}
-    />
+    <>
+      <TranslationsView
+        depth={depth}
+        selectedLanguages={selectedLanguages}
+        translations={translations}
+        parent={variable}
+      />
+      {entityIs(variable, 'ChoiceDescriptor', true) &&
+        variable.results.map((result, index) => (
+          <ResultTranslationView
+            key={result.id ?? index}
+            result={result}
+            index={index}
+            showHeader={variable.results.length > 1}
+            selectedLanguages={selectedLanguages}
+            depth={depth + 1}
+          />
+        ))}
+    </>
   ) : null;
+}
+
+interface ResultTranslationViewProps extends SharedTranslationViewProps {
+  result: IResult;
+  index: number;
+  /** When a choice has only one result, it's displayed as part of the choice: no header needed */
+  showHeader: boolean;
+}
+
+/**
+ * Translations of a choice's result (label, feedbacks and impacts),
+ * displayed right under the choice they belong to
+ */
+function ResultTranslationView({
+  result,
+  index,
+  showHeader,
+  selectedLanguages,
+  depth,
+}: ResultTranslationViewProps) {
+  const translations = React.useMemo(
+    () => getTranslatableProperties(result),
+    [result],
+  );
+  const { visible } = React.useContext(navigationCTX);
+
+  if (
+    visible &&
+    !getEntityFields(result).some(({ key }) => visible.fields.has(key))
+  ) {
+    return null;
+  }
+
+  return (
+    <>
+      {showHeader && (
+        <div
+          className={cx(
+            flex,
+            flexRow,
+            itemCenter,
+            langaugeVisitorHeaderStyle,
+            rowSpanStyle(selectedLanguages.length),
+            depthMarginStyle(depth),
+          )}
+        >
+          <IconComp
+            icon={withDefault(getIcon(result), 'cog')}
+            className={css({ marginRight: '5px' })}
+          />
+          {editorLabel(result) || `Result ${index + 1}`}
+        </div>
+      )}
+      <TranslationsView
+        depth={depth}
+        selectedLanguages={selectedLanguages}
+        translations={translations}
+        parent={result}
+      />
+    </>
+  );
 }
 
 function variableIsList(
@@ -1301,14 +1544,12 @@ function variableIsList(
 
 interface LanguagesVisitorProps {
   itemId: number | undefined;
-  parentIds: number[];
   selectedLanguages: IGameModelLanguage[];
   depth?: number;
 }
 
 function LanguagesVisitor({
   itemId,
-  parentIds,
   selectedLanguages,
   depth = 0,
 }: LanguagesVisitorProps) {
@@ -1355,9 +1596,7 @@ function LanguagesVisitor({
   }, [hidden, itemId, pendingScroll]);
 
   // A filter shows its results even if they are in a closed folder
-  const open =
-    visible != null ||
-    (itemId != null && (openedIds.includes(itemId) || parentIds.includes(itemId)));
+  const open = visible != null || (itemId != null && openedIds.includes(itemId));
 
   if (item == null || hidden) {
     return null;
@@ -1400,7 +1639,6 @@ function LanguagesVisitor({
           <LanguagesVisitor
             key={childrenId}
             itemId={childrenId}
-            parentIds={parentIds}
             selectedLanguages={selectedLanguages}
             depth={depth + 1}
           />
@@ -1684,8 +1922,8 @@ const translationFilters: TranslationFilter[] = [
 ];
 
 /**
- * A filter displays its results without having to open the folders. As every
- * result may contain several HTML editors, they are displayed step by step.
+ * A filter displays its results without having to open the folders. As there
+ * may be hundreds of them, they are displayed step by step.
  */
 const FILTERED_FIELDS_STEP = 50;
 
@@ -1829,6 +2067,19 @@ export function TranslationEditor() {
     }
   }, [editedId]);
 
+  // Reveal the variable being edited, while still allowing the user to collapse its parents
+  React.useEffect(() => {
+    setOpenedIds(ids => Array.from(new Set([...ids, ...parentIds])));
+  }, [editedId, parentIds]);
+
+  function expandAll() {
+    setOpenedIds(
+      Object.values(store.getState().variableDescriptors).flatMap(variable =>
+        variable != null && variableIsList(variable) ? variable.id! : [],
+      ),
+    );
+  }
+
   /**
    * Go to the next (or previous) outdated translation, starting from the last
    * visited one, even if it is not outdated anymore.
@@ -1954,6 +2205,31 @@ export function TranslationEditor() {
             <h2 className={css({ margin: 0 })}>
               {i18nValues.translationManagement}
             </h2>
+            <Button
+              onClick={expandAll}
+              // A filter already displays its results in every folder
+              disabled={filter !== 'all'}
+              className={cx(
+                css({ fontSize: '13px' }),
+                secondaryButtonStyle,
+                defaultMarginLeft,
+              )}
+            >
+              <IconComp icon="caret-down" className={componentMarginRight} />
+              {i18nValues.expandAll}
+            </Button>
+            <Button
+              onClick={() => setOpenedIds([])}
+              disabled={filter !== 'all'}
+              className={cx(
+                css({ fontSize: '13px' }),
+                secondaryButtonStyle,
+                defaultMarginLeft,
+              )}
+            >
+              <IconComp icon="caret-right" className={componentMarginRight} />
+              {i18nValues.collapseAll}
+            </Button>
             {nbUnsaved > 0 && (
               <span
                 className={cx(
@@ -2095,7 +2371,6 @@ export function TranslationEditor() {
                 <LanguagesVisitor
                   key={itemId}
                   itemId={itemId}
-                  parentIds={parentIds}
                   selectedLanguages={selectedLanguages}
                 />
               ))}

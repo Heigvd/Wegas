@@ -45,4 +45,6 @@ export const languagesTranslationsEN: LanguagesTranslations = {
   nextOutdated: 'Next outdated',
   outdatedPosition: (position: number, total: number) =>
     total > 0 ? `Outdated ${position || '–'} / ${total}` : 'None outdated',
+  expandAll: 'Expand all',
+  collapseAll: 'Collapse all',
 };

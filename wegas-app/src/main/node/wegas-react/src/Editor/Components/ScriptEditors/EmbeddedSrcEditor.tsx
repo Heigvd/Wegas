@@ -30,13 +30,19 @@ export function EmbeddedEditor({
   const embeddedCodeEnd = React.useRef(0);
 
   const valueModel = useTempModel(value, language);
-  valueModel?.onDidChangeContent(() => {
-    const newValue = valueModel.getValue();
-    if (valueRef.current !== newValue) {
-      valueRef.current = newValue;
-      onChange(newValue);
-    }
-  });
+
+  // Subscribed in an effect (it used to be in the render body, adding a new
+  // listener on every render) and disposed when onChange or the model changes
+  React.useEffect(() => {
+    const listener = valueModel?.onDidChangeContent(() => {
+      const newValue = valueModel.getValue();
+      if (valueRef.current !== newValue) {
+        valueRef.current = newValue;
+        onChange(newValue);
+      }
+    });
+    return () => listener?.dispose();
+  }, [valueModel, onChange]);
 
   React.useEffect(() => {
     if (value !== valueRef.current) {

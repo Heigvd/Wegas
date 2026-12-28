@@ -33,4 +33,6 @@ export interface LanguagesTranslations {
   nextOutdated: string;
   /** position is 0 when no outdated translation is selected */
   outdatedPosition: (position: number, total: number) => string;
+  expandAll: string;
+  collapseAll: string;
 }
