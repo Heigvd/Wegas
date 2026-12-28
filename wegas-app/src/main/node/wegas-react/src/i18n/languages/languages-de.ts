@@ -7,24 +7,31 @@ export const languagesTranslationsDE: LanguagesTranslations = {
     `Sind Sie sicher, dass Sie alle ${
       outdated ? 'veralteten ' : ''
     } Übersetzungen von ${language} löschen möchten?`,
-  outdated: 'veraltet',
-  upToDate: 'gültig',
-  noTranslation: 'kein Übersetzung',
+  outdated: 'Veraltet',
+  upToDate: 'Gültig',
+  noTranslation: 'Nicht übersetzt',
   saveTranslations: 'Übersetzung speichern',
   clearTranslations: 'Übersetzungen löschen',
   outdatedTranslations: 'Veraltete Übersetzungen',
   allTranslations: 'Alle Übersetzungen',
   translateFrom: 'Übersetzen von',
-  translateWithDeepl: 'Übersetzen mit DeepL',
+  swapLanguages: (first: string, second: string) =>
+    `Reihenfolge von ${first} und ${second} vertauschen`,
   copyFrom: 'Kopieren von',
   CONTENT_EDITOR: 'Redakteur für Inhalte',
   SCENARIO_EDITOR: 'Redakteur für Szenario',
   translationManagement: 'Übersetzungsmanagement',
-  outdateOtherLanguages: 'Andere Sprachen überholen',
+  outdateOthersQuestion: (languages: string, nb?: number) =>
+    nb && nb > 1
+      ? `${languages} für die ${nb} betroffenen Felder als veraltet markieren?`
+      : `${languages} für dieses Feld als veraltet markieren?`,
+  outdateOthersYes: 'Ja, als veraltet markieren',
+  outdateOthersNo: 'Nein, nur speichern',
   markAsOutdated: 'Als veraltet markieren',
-  markAsUpToDate: 'Als g!ultig markieren',
+  markAsUpToDate: 'Als gültig markieren',
   undoModifications: 'Änderungen zurücknehmen',
   saveModifications: 'Änderungen speichern',
-  hideOptions: 'Optionen ausblenden',
-  showOptions: 'Optionen anzeigen',
+  unsavedModifications: 'Nicht gespeicherte Änderungen',
+  nbUnsavedModifications: (nb: number) =>
+    `${nb} nicht gespeicherte ${nb > 1 ? 'Änderungen' : 'Änderung'}`,
 };

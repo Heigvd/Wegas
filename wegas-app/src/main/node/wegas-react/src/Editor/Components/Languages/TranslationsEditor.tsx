@@ -8,6 +8,7 @@ import {
   ITranslationUpdate,
   LanguagesAPI,
 } from '../../../API/languages.api';
+import { IManagedResponse } from '../../../API/rest';
 import { DropMenu } from '../../../Components/DropMenu';
 import { useGameModel } from '../../../Components/Hooks/useGameModel';
 import {
@@ -16,9 +17,7 @@ import {
 } from '../../../Components/Hooks/useLanguages';
 import HTMLEditor from '../../../Components/HTML/HTMLEditor';
 import { CheckBox } from '../../../Components/Inputs/Boolean/CheckBox';
-import { Toggler } from '../../../Components/Inputs/Boolean/Toggler';
 import { Button } from '../../../Components/Inputs/Buttons/Button';
-import { ConfirmButton } from '../../../Components/Inputs/Buttons/ConfirmButton';
 import { IconButton } from '../../../Components/Inputs/Buttons/IconButton';
 import { SimpleInput } from '../../../Components/Inputs/SimpleInput';
 import { TumbleLoader } from '../../../Components/Loader';
@@ -119,8 +118,129 @@ const depthMarginStyle = (depth: number) =>
   });
 
 const inputStyle = css({
-  backgroundColor: themeVar.colors.SecondaryBackgroundColor,
+  // Lighter than SecondaryBackgroundColor, the lightest grey of the theme
+  backgroundColor: `color-mix(in srgb, ${themeVar.colors.SecondaryBackgroundColor} 50%, ${themeVar.colors.BackgroundColor})`,
 });
+
+type TranslationState = 'upToDate' | 'outdated' | 'untranslated';
+
+const translationCardStyle = css({
+  // Always keep a border so that the content does not move between states
+  border: '1px solid transparent',
+  borderRadius: themeVar.dimensions.BorderRadius,
+});
+
+const outdatedCardStyle = css({
+  backgroundColor: `color-mix(in srgb, ${themeVar.colors.WarningColor} 15%, ${themeVar.colors.BackgroundColor})`,
+  borderColor: themeVar.colors.WarningColor,
+});
+
+const untranslatedCardStyle = css({
+  border: '1px dashed ' + themeVar.colors.DisabledColor,
+});
+
+const unsavedCardStyle = css({
+  border: '1px solid ' + themeVar.colors.PrimaryColor,
+});
+
+const unsavedNoteStyle = css({
+  color: themeVar.colors.PrimaryColorShade,
+  fontSize: '12px',
+  fontStyle: 'italic',
+});
+
+const questionStyle = css({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: '8px',
+  marginTop: '4px',
+  padding: '8px 10px',
+  border: '1px solid ' + themeVar.colors.PrimaryColor,
+  borderRadius: themeVar.dimensions.BorderRadius,
+  backgroundColor: themeVar.colors.BackgroundColor,
+  fontSize: '14px',
+});
+
+const cardHeaderStyle = css({
+  gap: '8px',
+  marginBottom: '4px',
+});
+
+const cardLabelStyle = css({
+  flexWrap: 'wrap',
+  gap: '4px 8px',
+});
+
+const untranslatedLabelStyle = css({
+  fontSize: '12px',
+  opacity: 0.7,
+});
+
+const statusSelectorStyle = css({
+  display: 'inline-flex',
+  flexShrink: 0,
+  overflow: 'hidden',
+  border: '1px solid ' + themeVar.colors.DisabledColor,
+  borderRadius: themeVar.dimensions.BorderRadius,
+  '&.outdated': {
+    borderColor: themeVar.colors.WarningColor,
+  },
+  '&.disabled': {
+    opacity: 0.5,
+  },
+  '& > button': {
+    border: 'none',
+    padding: '3px 8px',
+    backgroundColor: 'transparent',
+    color: `color-mix(in srgb, ${themeVar.colors.DarkTextColor} 70%, transparent)`,
+    fontFamily: themeVar.others.TextFont2,
+    fontSize: '12px',
+    fontWeight: 600,
+    lineHeight: 1.3,
+    cursor: 'default',
+    // Only the other status is clickable, not the current one
+    '&[aria-pressed="false"]:not(:disabled)': {
+      cursor: 'pointer',
+      '&:hover, &:focus-visible': {
+        color: themeVar.colors.DarkTextColor,
+      },
+    },
+    '&:focus-visible': {
+      outline: `2px solid ${themeVar.colors.PrimaryColor}`,
+      outlineOffset: '-2px',
+    },
+    '&[aria-pressed="true"]': {
+      backgroundColor: `color-mix(in srgb, ${themeVar.colors.DarkTextColor} 12%, transparent)`,
+      color: themeVar.colors.DarkTextColor,
+    },
+  },
+  '&.outdated > button[aria-pressed="true"]': {
+    backgroundColor: themeVar.colors.WarningColor,
+    // Dark in every theme mode, to stay readable on the warning color
+    color: `color-mix(in srgb, ${themeVar.colors.WarningColor} 20%, black)`,
+  },
+});
+
+/**
+ * Tells if a translation has nothing to display.
+ * An empty HTML editor may still contain tags, but medias count as content.
+ */
+function isBlankTranslation(
+  value: string | null | undefined,
+  view: I18nViewType,
+) {
+  if (value == null) {
+    return true;
+  }
+  const text =
+    view === 'i18nhtml'
+      ? value
+          .replace(/<(?!(?:img|video|audio|iframe|source)\b)[^>]*>/gi, '')
+          .replace(/&nbsp;/gi, ' ')
+      : value;
+  return text.trim() === '';
+}
 
 function isLanguageEditable(
   languageCode: string,
@@ -137,23 +257,106 @@ type I18nViewType = 'i18nstring' | 'i18nhtml';
 interface SharedItemViewProps {
   language: IGameModelLanguage;
   label: string;
-  showOptions: boolean;
   view: I18nViewType;
+}
+
+interface TranslationStatusProps {
+  state: TranslationState;
+  disabled: boolean;
+  onChange: (upToDate: boolean) => void;
+}
+
+function TranslationStatus({
+  state,
+  disabled,
+  onChange,
+}: TranslationStatusProps) {
+  const i18nValues = useInternalTranslate(languagesTranslations);
+
+  if (state === 'untranslated') {
+    return (
+      <span className={untranslatedLabelStyle}>{i18nValues.noTranslation}</span>
+    );
+  }
+
+  const upToDate = state === 'upToDate';
+
+  return (
+    <div
+      role="group"
+      className={cx(statusSelectorStyle, { outdated: !upToDate, disabled })}
+    >
+      <button
+        type="button"
+        aria-pressed={upToDate}
+        title={upToDate ? undefined : i18nValues.markAsUpToDate}
+        disabled={disabled}
+        onClick={() => !upToDate && onChange(true)}
+      >
+        {i18nValues.upToDate}
+      </button>
+      <button
+        type="button"
+        aria-pressed={!upToDate}
+        title={upToDate ? i18nValues.markAsOutdated : undefined}
+        disabled={disabled}
+        onClick={() => upToDate && onChange(false)}
+      >
+        {i18nValues.outdated}
+      </button>
+    </div>
+  );
+}
+
+interface OutdateOthersQuestionProps {
+  /** codes of the languages that would become outdated */
+  codes: string[];
+  /** number of fields about to be saved, when saving a whole language */
+  nbFields?: number;
+  onAnswer: (outdateOthers: boolean) => void;
+}
+
+/**
+ * Asks, when saving a text, if its translations must become outdated
+ */
+function OutdateOthersQuestion({
+  codes,
+  nbFields,
+  onAnswer,
+}: OutdateOthersQuestionProps) {
+  const i18nValues = useInternalTranslate(languagesTranslations);
+  const question = i18nValues.outdateOthersQuestion(codes.join(', '), nbFields);
+
+  return (
+    <div role="group" aria-label={question} className={questionStyle}>
+      <span className={css({ flex: '1 1 200px' })}>{question}</span>
+      <Button
+        label={i18nValues.outdateOthersYes}
+        onClick={() => onAnswer(true)}
+      />
+      <Button
+        label={i18nValues.outdateOthersNo}
+        className={secondaryButtonStyle}
+        onClick={() => onAnswer(false)}
+      />
+    </div>
+  );
 }
 
 interface TranslationItemViewProps extends SharedItemViewProps {
   value: string | null;
-  upToDate: boolean;
+  state: TranslationState;
+  disabledStatus: boolean;
   itemClassName?: string;
   rowSpanClassName: string;
-  disabledButtons: boolean;
+  unsaved: boolean;
   translations: ITranslatableContent;
   disabled: boolean;
   onUndo: () => void;
   onSave: () => void;
   onValueChange: (value: string) => void;
-  onOutdateOthers: () => void;
-  onOutdate: (value: boolean) => void;
+  question: React.ReactNode;
+  onStatusChange: (upToDate: boolean) => void;
 }
 
 function TranslationItemView({
@@ -161,17 +364,17 @@ function TranslationItemView({
   value,
   language,
   translations,
-  upToDate,
-  showOptions,
+  state,
+  disabledStatus,
   itemClassName,
-  disabledButtons,
+  unsaved,
   disabled,
   view,
   onUndo,
   onSave,
   onValueChange,
-  onOutdateOthers,
-  onOutdate,
+  question,
+  onStatusChange,
 }: TranslationItemViewProps) {
   const i18nValues = useInternalTranslate(languagesTranslations);
   const translatableLanguages = useTranslatableLanguages();
@@ -195,16 +398,30 @@ function TranslationItemView({
         defaultMargin,
         inputStyle,
         defaultPadding,
+        translationCardStyle,
+        {
+          [outdatedCardStyle]: state === 'outdated',
+          [untranslatedCardStyle]: state === 'untranslated',
+          // Must stay last: an unsaved modification overrides any other border
+          [unsavedCardStyle]: unsaved,
+        },
         itemClassName,
       )}
     >
-      <div className={cx(flex, flexBetween)}>
-        {label}
+      <div className={cx(flex, flexBetween, cardHeaderStyle)}>
+        <div className={cx(flex, itemCenter, cardLabelStyle)}>
+          {label}
+          <TranslationStatus
+            state={state}
+            disabled={disabledStatus}
+            onChange={onStatusChange}
+          />
+        </div>
         <div className={flex}>
           {!disabled && availableLanguagesForTranslation.length > 0 && (
             <DropMenu
-              icon="globe"
-              tooltip={i18nValues.translateWithDeepl}
+              icon="language"
+              tooltip={i18nValues.translateFrom + '…'}
               items={availableLanguagesForTranslation.map(lang => ({
                 label: lang.language.lang,
                 language: lang,
@@ -223,13 +440,13 @@ function TranslationItemView({
           <Button
             icon="undo"
             tooltip={i18nValues.undoModifications}
-            disabled={disabledButtons || disabled}
+            disabled={!unsaved || disabled}
             onClick={onUndo}
           />
           <Button
             icon="save"
             tooltip={i18nValues.saveModifications}
-            disabled={disabledButtons || disabled}
+            disabled={!unsaved || disabled}
             onClick={onSave}
           />
         </div>
@@ -248,46 +465,12 @@ function TranslationItemView({
           disabled={disabled}
         />
       )}
-      <div className={cx(flex, flexRow, flexBetween)}>
-        {showOptions && (
-          <>
-            <ConfirmButton
-              buttonClassName={cx(
-                secondaryButtonStyle,
-                css({ fontSize: '13px', marginTop: '4px' }),
-              )}
-              icon={'clock'}
-              label={i18nValues.outdateOtherLanguages}
-              tooltip={i18nValues.outdateOtherLanguages}
-              onAction={success => {
-                if (success) {
-                  onOutdateOthers();
-                }
-              }}
-              disabled={disabled}
-            />
-            <Toggler
-              value={value != null && upToDate}
-              onChange={onOutdate}
-              hint={
-                upToDate ? i18nValues.markAsOutdated : i18nValues.markAsUpToDate
-              }
-              label={
-                value == null
-                  ? i18nValues.noTranslation
-                  : upToDate
-                  ? i18nValues.upToDate
-                  : i18nValues.outdated
-              }
-              className={css({
-                fontSize: '14px',
-                color: themeVar.colors.DisabledColor,
-              })}
-              disabled={value == null || disabled}
-            />
-          </>
-        )}
-      </div>
+      {unsaved && (
+        <span className={cx(unsavedNoteStyle, css({ marginTop: '4px' }))}>
+          {i18nValues.unsavedModifications}
+        </span>
+      )}
+      {question}
     </div>
   );
 }
@@ -317,6 +500,52 @@ type UpdateTranslationsFN = (
   translationObject: PartialTranslationUpdate | PartialScriptUpdate,
 ) => void;
 
+/**
+ * A failed managed request does not reject: it gives no updated entity.
+ * The modification must then be kept, not to lose the text.
+ */
+function hasBeenSaved(response: IManagedResponse) {
+  return response.updatedEntities.length > 0;
+}
+
+/**
+ * Save a text, which becomes up to date
+ * @param outdateOthers if true, all its other translations become outdated
+ */
+function saveTranslation(
+  update: ITranslationUpdate | IInScriptUpdate,
+  outdateOthers: boolean,
+) {
+  return outdateOthers
+    ? LanguagesAPI.outdateTranslations(update)
+    : LanguagesAPI.setTranslationStatus(update, false);
+}
+
+/**
+ * Identifies a translatable text inside the scripts of a variable
+ */
+function scriptKey({
+  parentClass,
+  parentId,
+  fieldName,
+  index,
+}: TranslatableScript) {
+  return [parentClass, parentId, fieldName, index].join('|');
+}
+
+/**
+ * Identifies a modification among all the languages
+ */
+function editionKey(
+  update: Omit<ITranslationUpdate, 'value'> | Omit<IInScriptUpdate, 'value'>,
+) {
+  return [
+    update.code,
+    update['@class'],
+    update['@class'] === 'TranslationUpdate' ? update.trId : scriptKey(update),
+  ].join('|');
+}
+
 interface TranslatableContentViewProps extends TranslationViewItemProps {
   trContent: ITranslatableContent;
   script?: TranslatableScript;
@@ -328,15 +557,20 @@ function TranslatableContentView({
   language,
   depth,
   selectedLanguages,
-  showOptions,
   view,
   script,
 }: TranslatableContentViewProps) {
   const languageCode = language.code;
   const translation = unsafeTranslate(trContent, languageCode);
   const editableLanguages = useEditableLanguages();
-  const { editedTranslations, updateTranslations } =
-    React.useContext(translationCTX);
+  const {
+    editedTranslations,
+    updateTranslations,
+    clearSavedTranslation,
+    outdatableLanguages,
+  } = React.useContext(translationCTX);
+  const languages = useGameModel().languages;
+  const [asking, setAsking] = React.useState(false);
 
   let editedTranslation: ITranslationUpdate | IInScriptUpdate | undefined;
   if (script == null) {
@@ -346,9 +580,7 @@ function TranslatableContentView({
       ];
   } else {
     editedTranslation =
-      editedTranslations[languageCode]?.InScriptUpdate[
-        String(script.index) + String(script.parentId)
-      ];
+      editedTranslations[languageCode]?.InScriptUpdate[scriptKey(script)];
   }
 
   const getValue = React.useCallback(
@@ -364,8 +596,11 @@ function TranslatableContentView({
 
   const setValue = React.useCallback(
     (languageCode: string) => {
-      return function (value: string | undefined) {
-        if (value !== getValue(translation)) {
+      return function (newValue: string | undefined) {
+        // Going back to the saved text is not a modification anymore
+        const value =
+          (newValue || '') === (translation || '') ? undefined : newValue;
+        if (newValue !== getValue(translation)) {
           updateTranslations(
             script
               ? {
@@ -387,11 +622,18 @@ function TranslatableContentView({
     [getValue, script, trContent?.id, translation, updateTranslations],
   );
 
-  const upToDate =
-    trContent.translations[languageCode] == null ||
-    trContent.translations[languageCode].status == null
-      ? true
-      : !trContent.translations[languageCode].status!.includes('outdate');
+  // The state always describes the saved translation, not the edited one
+  const status = trContent.translations[languageCode]?.status;
+  const translatedElsewhere = Object.entries(trContent.translations).some(
+    ([code, tr]) =>
+      code !== languageCode && !isBlankTranslation(tr.translation, view),
+  );
+  const state: TranslationState =
+    isBlankTranslation(translation, view) && translatedElsewhere
+      ? 'untranslated'
+      : status?.includes('outdate')
+      ? 'outdated'
+      : 'upToDate';
 
   const translationObject: ITranslationUpdate | IInScriptUpdate = script
     ? {
@@ -407,14 +649,55 @@ function TranslatableContentView({
         value: getValue(translation) || '',
       };
 
+  const unsaved = editedTranslation != null;
+
+  // Languages that should be reviewed if this text changes. Nothing to ask when
+  // this text is itself a translation being completed or updated.
+  const codesToOutdate =
+    state === 'upToDate'
+      ? languages
+          .map(({ code }) => code)
+          .filter(code => {
+            const other = trContent.translations[code];
+            return (
+              code !== languageCode &&
+              !isBlankTranslation(other?.translation, view) &&
+              !other?.status?.includes('outdate')
+            );
+          })
+      : [];
+
+  // Let the header know what to ask when saving the whole language
+  const key = editionKey(translationObject);
+  const joinedCodes = codesToOutdate.join(',');
+  React.useEffect(() => {
+    if (unsaved) {
+      outdatableLanguages.current[key] = joinedCodes
+        ? joinedCodes.split(',')
+        : [];
+    } else {
+      delete outdatableLanguages.current[key];
+      setAsking(false);
+    }
+  }, [joinedCodes, key, outdatableLanguages, unsaved]);
+
+  function save(outdateOthers: boolean) {
+    setAsking(false);
+    saveTranslation(translationObject, outdateOthers).then(res => {
+      manageResponseHandler(res);
+      if (hasBeenSaved(res)) {
+        clearSavedTranslation(translationObject);
+      }
+    });
+  }
+
   return (
     <TranslationItemView
       language={language}
       translations={trContent}
       label={label}
       value={getValue(translation)}
-      upToDate={upToDate}
-      showOptions={showOptions}
+      state={state}
       itemClassName={
         depth != null
           ? cx(depthMarginStyle(depth), defaultMarginTop)
@@ -422,27 +705,38 @@ function TranslatableContentView({
       }
       rowSpanClassName={rowSpanStyle(selectedLanguages.length)}
       disabled={!isLanguageEditable(languageCode, editableLanguages)}
-      disabledButtons={editedTranslation == null}
+      disabledStatus={
+        translation == null ||
+        !isLanguageEditable(languageCode, editableLanguages)
+      }
+      unsaved={unsaved}
       view={view}
       onUndo={() => setValue(languageCode)(undefined)}
       onSave={() => {
-        LanguagesAPI.updateTranslation(translationObject).then(res => {
-          setValue(languageCode)(undefined);
-          manageResponseHandler(res);
-        });
+        if (codesToOutdate.length > 0) {
+          // Clicking again on the save button closes the question
+          setAsking(asking => !asking);
+        } else {
+          save(false);
+        }
       }}
+      question={
+        asking &&
+        unsaved &&
+        codesToOutdate.length > 0 && (
+          <OutdateOthersQuestion codes={codesToOutdate} onAnswer={save} />
+        )
+      }
       onValueChange={setValue(languageCode)}
-      onOutdateOthers={() => {
-        LanguagesAPI.outdateTranslations(translationObject).then(res => {
+      onStatusChange={upToDate => {
+        // This request also writes the value: send the saved one, so that
+        // changing the status never saves the current modifications
+        LanguagesAPI.setTranslationStatus(
+          { ...translationObject, value: translation || '' },
+          !upToDate,
+        ).then(res => {
           manageResponseHandler(res);
         });
-      }}
-      onOutdate={outdate => {
-        LanguagesAPI.setTranslationStatus(translationObject, !outdate).then(
-          res => {
-            manageResponseHandler(res);
-          },
-        );
       }}
     />
   );
@@ -465,7 +759,7 @@ interface TranslatableExpression {
 interface ExpressionViewProps
   extends Pick<
     TranslationViewItemProps,
-    'language' | 'selectedLanguages' | 'showOptions'
+    'language' | 'selectedLanguages'
   > {
   expression: TranslatableExpression;
   fieldName: string;
@@ -479,7 +773,6 @@ function ExpressionView({
   parentDescriptor,
   language,
   selectedLanguages,
-  showOptions,
 }: ExpressionViewProps) {
   return (
     <div
@@ -512,7 +805,6 @@ function ExpressionView({
               trContent={translatable}
               language={language}
               selectedLanguages={selectedLanguages}
-              showOptions={showOptions}
               view={view}
               script={{
                 fieldName,
@@ -540,7 +832,6 @@ function ScriptView({
   language,
   depth,
   selectedLanguages,
-  showOptions,
 }: ScriptViewProps) : JSX.Element {
   const parentDescriptor = selectDescriptor(value.parentId!)!;
   const parentSchema = (getEditionConfig(parentDescriptor)) as {
@@ -614,7 +905,6 @@ function ScriptView({
           language={language}
           parentDescriptor={parentDescriptor}
           selectedLanguages={selectedLanguages}
-          showOptions={showOptions}
           indexOffset={0}
         />
       ))}
@@ -624,7 +914,6 @@ function ScriptView({
 
 interface SharedTranslationViewProps {
   selectedLanguages: IGameModelLanguage[];
-  showOptions: boolean;
   depth: number;
 }
 
@@ -636,7 +925,6 @@ function TranslationsView({
   translations,
   selectedLanguages,
   depth,
-  showOptions,
 }: AsyncTranslationViewProps) {
   return (
     <>
@@ -657,7 +945,6 @@ function TranslationsView({
                   language={language}
                   depth={index === 0 ? depth : undefined}
                   selectedLanguages={selectedLanguages}
-                  showOptions={showOptions}
                 />
               ) : (
                 <TranslatableContentView
@@ -667,7 +954,6 @@ function TranslationsView({
                   language={language}
                   depth={index === 0 ? depth : undefined}
                   selectedLanguages={selectedLanguages}
-                  showOptions={showOptions}
                   view={v.type}
                 />
               ),
@@ -759,7 +1045,6 @@ interface TranslationViewProps extends SharedTranslationViewProps {
 function TranslationView({
   variableId,
   selectedLanguages,
-  showOptions,
   depth,
 }: TranslationViewProps) {
   const [translations, setTranslations] = React.useState<Translations>({});
@@ -776,7 +1061,6 @@ function TranslationView({
     <TranslationsView
       depth={depth}
       selectedLanguages={selectedLanguages}
-      showOptions={showOptions}
       translations={translations}
     />
   ) : null;
@@ -796,7 +1080,6 @@ interface LanguagesVisitorProps {
   parentIds: number[];
   selectedLanguages: IGameModelLanguage[];
   depth?: number;
-  showOptions: boolean;
 }
 
 function LanguagesVisitor({
@@ -804,7 +1087,6 @@ function LanguagesVisitor({
   parentIds,
   selectedLanguages,
   depth = 0,
-  showOptions,
 }: LanguagesVisitorProps) {
   const translatableViewElement = React.useRef<HTMLDivElement>(null);
 
@@ -867,7 +1149,6 @@ function LanguagesVisitor({
       <TranslationView
         variableId={item.id!}
         selectedLanguages={selectedLanguages}
-        showOptions={showOptions}
         depth={depth}
       />
       {open &&
@@ -879,7 +1160,6 @@ function LanguagesVisitor({
             parentIds={parentIds}
             selectedLanguages={selectedLanguages}
             depth={depth + 1}
-            showOptions={showOptions}
           />
         ))}
     </>
@@ -948,17 +1228,22 @@ function TranslationHeader({
   translatableLanguages,
   onSelect,
 }: TranslationHeaderProps) {
-  const { editedTranslations, resetLanguage } =
-    React.useContext(translationCTX);
+  const {
+    editedTranslations,
+    resetLanguage,
+    clearSavedTranslation,
+    outdatableLanguages,
+  } = React.useContext(translationCTX);
+  // What to ask before saving the whole language
+  const [question, setQuestion] = React.useState<
+    { codes: string[]; nbFields: number } | undefined
+  >();
+  const [saving, setSaving] = React.useState(false);
   const i18nValues = useInternalTranslate(languagesTranslations);
   const i18nValues_basics = useInternalTranslate(commonTranslations);
   const editableLanguages = useEditableLanguages();
 
-  const languageEditedTranslation = editedTranslations[language.code];
-  const editedValues = [
-    ...Object.values(languageEditedTranslation?.TranslationUpdate || []),
-    ...Object.values(languageEditedTranslation?.InScriptUpdate || []),
-  ];
+  const editedValues = getEditedValues(editedTranslations, language.code);
 
   const availableLanguagesForTranslation = getAvailableLanguagesForTranslation(
     language,
@@ -968,96 +1253,140 @@ function TranslationHeader({
 
   const enabled = isLanguageEditable(language.code, editableLanguages);
 
+  function codesToOutdate(update: ITranslationUpdate | IInScriptUpdate) {
+    return outdatableLanguages.current[editionKey(update)] || [];
+  }
+
+  function onSaveAll() {
+    const toAsk = editedValues.map(codesToOutdate).filter(c => c.length > 0);
+    if (question != null) {
+      setQuestion(undefined);
+    } else if (toAsk.length > 0) {
+      setQuestion({
+        codes: Array.from(new Set(toAsk.flat())),
+        nbFields: toAsk.length,
+      });
+    } else {
+      saveAll(false);
+    }
+  }
+
+  async function saveAll(outdateOthers: boolean) {
+    setQuestion(undefined);
+    setSaving(true);
+    try {
+      // One request at a time: several updates may target the same script.
+      // Not a batch update, as it would leave the saved translations outdated.
+      for (const update of editedValues) {
+        const res = await saveTranslation(
+          update,
+          outdateOthers && codesToOutdate(update).length > 0,
+        );
+        manageResponseHandler(res);
+        if (hasBeenSaved(res)) {
+          clearSavedTranslation(update);
+        }
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (editableLanguages === 'loading'){
     return <TumbleLoader />;
   }
 
   return (
-    <div className={cx(flex, flexRow, itemCenter)}>
-      <h3 className={css({ margin: '.5rem 0' })}>{languageLabel(language)}</h3>
-      {enabled && (
-        <>
-          <DropMenu
-            icon="ellipsis-h"
-            items={
-              [
-                {
-                  label: i18nValues.clearTranslations,
-                  type: 'CLEAR_TRANSLATIONS',
-                  items: [
-                    {
-                      label: i18nValues.outdatedTranslations,
-                      type: 'CLEAR_OUTDATED',
-                    },
-                    {
-                      label: i18nValues.allTranslations,
-                      type: 'CLEAR_ALL',
-                    },
-                  ],
-                },
-                {
-                  label: i18nValues.translateFrom,
-                  type: 'AUTO_TRANSLATE',
-                  disabled: availableLanguagesForTranslation.length === 0,
-                  items: availableLanguagesForTranslation.map(lang => ({
-                    label: lang.lang,
-                    type: 'TRANSLATE',
-                    language: lang,
-                  })),
-                },
-                {
-                  label: i18nValues.copyFrom,
-                  type: 'COPY_TRANSLATIONS',
-                  items: languages
-                    .filter(lang => lang.id !== language.id)
-                    .map(lang => ({
-                      label: languageLabel(lang),
+    <div>
+      <div className={cx(flex, flexRow, itemCenter)}>
+        <h3 className={css({ margin: '.5rem 0' })}>{languageLabel(language)}</h3>
+        {enabled && (
+          <>
+            <DropMenu
+              icon="ellipsis-h"
+              items={
+                [
+                  {
+                    label: i18nValues.clearTranslations,
+                    type: 'CLEAR_TRANSLATIONS',
+                    items: [
+                      {
+                        label: i18nValues.outdatedTranslations,
+                        type: 'CLEAR_OUTDATED',
+                      },
+                      {
+                        label: i18nValues.allTranslations,
+                        type: 'CLEAR_ALL',
+                      },
+                    ],
+                  },
+                  {
+                    label: i18nValues.translateFrom,
+                    type: 'AUTO_TRANSLATE',
+                    disabled: availableLanguagesForTranslation.length === 0,
+                    items: availableLanguagesForTranslation.map(lang => ({
+                      label: lang.lang,
+                      type: 'TRANSLATE',
                       language: lang,
-                      type: 'COPY',
                     })),
-                },
-              ] as TranslationHeaderMenuItem[]
-            }
-            onSelect={item => {
-              if (item.type === 'COPY') {
-                onSelect({
-                  type: 'COPY',
-                  language: language,
-                  sourceLanguage: item.language,
-                });
-              } else if (item.type === 'TRANSLATE') {
-                LanguagesAPI.initLanguage(
-                  item.language.code,
-                  language.code,
-                ).then(res => {
-                  resetLanguage(language.code);
-                  manageResponseHandler(res);
-                });
-              } else if (
-                item.type === 'CLEAR_OUTDATED' ||
-                item.type === 'CLEAR_ALL'
-              ) {
-                onSelect({
-                  type: item.type as LanguageClearAction['type'],
-                  language: language,
-                });
+                  },
+                  {
+                    label: i18nValues.copyFrom,
+                    type: 'COPY_TRANSLATIONS',
+                    items: languages
+                      .filter(lang => lang.id !== language.id)
+                      .map(lang => ({
+                        label: languageLabel(lang),
+                        language: lang,
+                        type: 'COPY',
+                      })),
+                  },
+                ] as TranslationHeaderMenuItem[]
               }
-            }}
-            containerClassName={cx(flex, itemCenter)}
-          />
-          <IconButton
-            icon="save"
-            tooltip={i18nValues_basics.save}
-            disabled={editedValues.length === 0}
-            onClick={() => {
-              LanguagesAPI.batchUpdateTranslations(editedValues).then(res => {
-                resetLanguage(language.code);
-                manageResponseHandler(res);
-              });
-            }}
-            className={cx(itemCenter, css({ padding: 0 }))}
-          />
-        </>
+              onSelect={item => {
+                if (item.type === 'COPY') {
+                  onSelect({
+                    type: 'COPY',
+                    language: language,
+                    sourceLanguage: item.language,
+                  });
+                } else if (item.type === 'TRANSLATE') {
+                  LanguagesAPI.initLanguage(
+                    item.language.code,
+                    language.code,
+                  ).then(res => {
+                    resetLanguage(language.code);
+                    manageResponseHandler(res);
+                  });
+                } else if (
+                  item.type === 'CLEAR_OUTDATED' ||
+                  item.type === 'CLEAR_ALL'
+                ) {
+                  onSelect({
+                    type: item.type as LanguageClearAction['type'],
+                    language: language,
+                  });
+                }
+              }}
+              containerClassName={cx(flex, itemCenter)}
+            />
+            <IconButton
+              icon="save"
+              tooltip={i18nValues_basics.save}
+              disabled={editedValues.length === 0 || saving}
+              onClick={onSaveAll}
+              className={cx(itemCenter, css({ padding: 0 }))}
+            />
+            {editedValues.length > 0 && (
+              <span className={cx(unsavedNoteStyle, defaultMarginLeft)}>
+                {i18nValues.nbUnsavedModifications(editedValues.length)}
+              </span>
+            )}
+          </>
+        )}
+      </div>
+      {question && editedValues.length > 0 && (
+        <OutdateOthersQuestion {...question} onAnswer={saveAll} />
       )}
     </div>
   );
@@ -1070,14 +1399,36 @@ interface EditedTranslations {
   };
 }
 
+function getEditedValues(
+  editedTranslations: EditedTranslations,
+  languageCode: string,
+): (ITranslationUpdate | IInScriptUpdate)[] {
+  const edited = editedTranslations[languageCode];
+  return [
+    ...Object.values(edited?.TranslationUpdate || {}),
+    ...Object.values(edited?.InScriptUpdate || {}),
+  ];
+}
+
 export const translationCTX = React.createContext<{
   editedTranslations: EditedTranslations;
   updateTranslations: UpdateTranslationsFN;
+  /**
+   * Forget a modification once saved, unless the text changed in the meantime
+   */
+  clearSavedTranslation: (saved: ITranslationUpdate | IInScriptUpdate) => void;
   resetLanguage: (language: string) => void;
+  /**
+   * For each modification, the up to date languages its saving may outdate.
+   * Kept when its field is not displayed anymore (e.g. closed folder).
+   */
+  outdatableLanguages: React.MutableRefObject<Record<string, string[]>>;
 }>({
   editedTranslations: {},
   updateTranslations: () => {},
+  clearSavedTranslation: () => {},
   resetLanguage: () => {},
+  outdatableLanguages: { current: {} },
 });
 
 function parentIdSelector(state: RootState) {
@@ -1086,10 +1437,10 @@ function parentIdSelector(state: RootState) {
 }
 
 export function TranslationEditor() {
+  const outdatableLanguages = React.useRef<Record<string, string[]>>({});
   const [editedTranslations, setEditedTranslations] =
     React.useState<EditedTranslations>({});
   const [languageAction, setLanguageAction] = React.useState<LanguageAction>();
-  const [showOptions, setShowOptions] = React.useState(false);
 
   const parentId = useAppSelector(parentIdSelector);
 
@@ -1127,22 +1478,28 @@ export function TranslationEditor() {
     selectedLanguagesIds.includes(lang.id!),
   );
 
+  // Includes the languages that are not displayed
+  const nbUnsaved = languages.reduce(
+    (nb, { code }) => nb + getEditedValues(editedTranslations, code).length,
+    0,
+  );
+
   return (
     <translationCTX.Provider
       value={{
         editedTranslations,
+        outdatableLanguages,
         updateTranslations: translationObject => {
           setEditedTranslations(oet =>
             produce(oet, oet => {
               if (translationObject.value == null) {
                 if (translationObject['@class'] === 'TranslationUpdate') {
-                  delete oet[translationObject.code].TranslationUpdate[
+                  delete oet[translationObject.code]?.TranslationUpdate[
                     String(translationObject.trId)
                   ];
                 } else {
-                  delete oet[translationObject.code].InScriptUpdate[
-                    String(translationObject.index) +
-                      String(translationObject.index)
+                  delete oet[translationObject.code]?.InScriptUpdate[
+                    scriptKey(translationObject)
                   ];
                 }
               } else {
@@ -1158,9 +1515,27 @@ export function TranslationEditor() {
                   ] = translationObject as ITranslationUpdate;
                 } else {
                   oet[translationObject.code].InScriptUpdate[
-                    String(translationObject.index) +
-                      String(translationObject.parentId)
+                    scriptKey(translationObject)
                   ] = translationObject as IInScriptUpdate;
+                }
+              }
+              return oet;
+            }),
+          );
+        },
+        clearSavedTranslation: saved => {
+          setEditedTranslations(oet =>
+            produce(oet, oet => {
+              const edited = oet[saved.code];
+              if (saved['@class'] === 'TranslationUpdate') {
+                const key = String(saved.trId);
+                if (edited?.TranslationUpdate[key]?.value === saved.value) {
+                  delete edited.TranslationUpdate[key];
+                }
+              } else {
+                const key = scriptKey(saved);
+                if (edited?.InScriptUpdate[key]?.value === saved.value) {
+                  delete edited.InScriptUpdate[key];
                 }
               }
               return oet;
@@ -1190,20 +1565,16 @@ export function TranslationEditor() {
             <h2 className={css({ margin: 0 })}>
               {i18nValues.translationManagement}
             </h2>
-            <Button
-              onClick={() => setShowOptions(showOptions => !showOptions)}
-              className={cx(
-                css({ fontSize: '13px' }),
-                secondaryButtonStyle,
-                defaultMarginLeft,
-              )}
-            >
-              <IconComp
-                icon={showOptions ? 'eye-slash' : 'eye'}
-                className={componentMarginRight}
-              />
-              {showOptions ? i18nValues.hideOptions : i18nValues.showOptions}
-            </Button>
+            {nbUnsaved > 0 && (
+              <span
+                className={cx(
+                  unsavedNoteStyle,
+                  css({ marginLeft: 'auto', fontSize: '13px' }),
+                )}
+              >
+                {i18nValues.nbUnsavedModifications(nbUnsaved)}
+              </span>
+            )}
           </div>
           <div
             className={cx(
@@ -1220,6 +1591,10 @@ export function TranslationEditor() {
                 {i !== 0 && (
                   <IconButton
                     icon="arrows-alt-h"
+                    tooltip={i18nValues.swapLanguages(
+                      languages[i - 1].lang,
+                      language.lang,
+                    )}
                     onClick={() => {
                       LanguagesAPI.upLanguage(language).then(res =>
                         dispatch(
@@ -1290,7 +1665,6 @@ export function TranslationEditor() {
                 itemId={itemId}
                 parentIds={parentIds}
                 selectedLanguages={selectedLanguages}
-                showOptions={showOptions}
               />
             ))}
             {languageAction && (
