@@ -34,4 +34,15 @@ export const languagesTranslationsDE: LanguagesTranslations = {
   unsavedModifications: 'Nicht gespeicherte Änderungen',
   nbUnsavedModifications: (nb: number) =>
     `${nb} nicht gespeicherte ${nb > 1 ? 'Änderungen' : 'Änderung'}`,
+  filterAll: 'Alle',
+  filterOutdated: 'Veraltet',
+  filterUntranslated: 'Nicht übersetzt',
+  filterUnsaved: 'Nicht gespeichert',
+  noFilterResult: 'Kein Feld entspricht diesem Filter.',
+  showMoreFields: (nbRemaining: number) =>
+    `Mehr Felder anzeigen (${nbRemaining} verbleibend)`,
+  previousOutdated: 'Vorherige veraltete Übersetzung',
+  nextOutdated: 'Nächste veraltete Übersetzung',
+  outdatedPosition: (position: number, total: number) =>
+    total > 0 ? `Veraltet ${position || '–'} / ${total}` : 'Nichts veraltet',
 };

@@ -34,4 +34,15 @@ export const languagesTranslationsFR: LanguagesTranslations = {
   unsavedModifications: 'Modifications non enregistrées',
   nbUnsavedModifications: (nb: number) =>
     `${nb} ${nb > 1 ? 'modifications non enregistrées' : 'modification non enregistrée'}`,
+  filterAll: 'Tout',
+  filterOutdated: 'Obsolètes',
+  filterUntranslated: 'Non traduits',
+  filterUnsaved: 'Non enregistrés',
+  noFilterResult: 'Aucun champ ne correspond à ce filtre.',
+  showMoreFields: (nbRemaining: number) =>
+    `Afficher plus de champs (${nbRemaining} restants)`,
+  previousOutdated: 'Obsolète précédent',
+  nextOutdated: 'Obsolète suivant',
+  outdatedPosition: (position: number, total: number) =>
+    total > 0 ? `Obsolète ${position || '–'} / ${total}` : 'Aucun obsolète',
 };

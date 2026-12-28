@@ -23,4 +23,14 @@ export interface LanguagesTranslations {
   saveModifications: string;
   unsavedModifications: string;
   nbUnsavedModifications: (nb: number) => string;
+  filterAll: string;
+  filterOutdated: string;
+  filterUntranslated: string;
+  filterUnsaved: string;
+  noFilterResult: string;
+  showMoreFields: (nbRemaining: number) => string;
+  previousOutdated: string;
+  nextOutdated: string;
+  /** position is 0 when no outdated translation is selected */
+  outdatedPosition: (position: number, total: number) => string;
 }
